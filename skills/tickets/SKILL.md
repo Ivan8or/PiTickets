@@ -18,7 +18,8 @@ tickets can be made:
 - after discovering either an issue or a missing functionality while in the process of reviewing or writing code for the user / for another ticket.
 
 when making a ticket for the user's current request:
-- you can choose to make more than one ticket if the request is actually multiple distinct tasks
+- you should make more than one ticket if the request is secretly multiple tasks where each separate task fits our criteria
+  - in this case either make multiple distinct tickets or a parent ticket with subtickets
 - remember to make a ticket before starting on the work; the ticket must exist first
 
 be careful not to create a duplicate of an existing ticket; always check the todo and active directories before making a ticket.
