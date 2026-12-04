@@ -1,6 +1,6 @@
 ---
 name: tickets
-description: a system for agents to organize past, present, and future tasks in a project. use this skill before doing any research or code changes
+description: a system for agents to organize past, present, and future tasks in a project. use this skill to understand the tickets system before doing any research or code changes
 ---
 ## initial ticket system setup
 follow these instructions if the current project does not yet have a .tickets directory:
@@ -18,8 +18,8 @@ tickets can be made:
 - after discovering either an issue or a missing functionality while in the process of reviewing or writing code for the user / for another ticket.
 
 when making a ticket for the user's current request:
-- you can optionally make additional subtickets if the request is large enough to be split into parts
-- remember to make the ticket before starting on the work; the ticket must exist first
+- you can choose to make more than one ticket if the request is actually multiple distinct tasks
+- remember to make a ticket before starting on the work; the ticket must exist first
 
 be careful not to create a duplicate of an existing ticket; always check the todo and active directories before making a ticket.
 
