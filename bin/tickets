@@ -5,8 +5,8 @@ status_dirs='3-done 1-todo 2-active'
 usage() {
     printf '%s\n' 'Usage: tickets [command]' '' 'Commands:' \
         '  init          Create a tickets board in the current directory.' \
-        '  list [query]  List tickets by status, optionally filtering descriptions.' \
-        '                The query is a case-insensitive extended regex.' \
+        '  list [query]  List tickets by status, most recently modified first.' \
+        '                Optionally filter descriptions by a case-insensitive extended regex.' \
         '  show <id>     Print a ticket by its 8-digit hexadecimal ID.' \
         '  help          Show this help (default).'
 }
@@ -54,6 +54,43 @@ print_ticket_row() (
     printf '  %s | %s\n' "$id" "$2"
 )
 
+tickets_by_mtime() (
+    set --
+    for ticket in ./*.md; do
+        [ -f "$ticket" ] && set -- "$@" "$ticket"
+    done
+    # Ticket names are single-line; keep spaces and backslashes literal.
+    [ "$#" -eq 0 ] || QUOTING_STYLE=literal ls -1tdL "$@"
+)
+
+list_status() (
+    status_path=$1
+    shift
+    if [ ! -d "$status_path" ]; then
+        printf '  -\n'
+        return
+    fi
+    cd "$status_path" || return 1
+    tickets=$(tickets_by_mtime) || return 1
+    printed=false
+    while IFS= read -r ticket; do
+        [ -n "$ticket" ] || continue
+        description=$(ticket_description "$ticket") || return 1
+        if [ "$#" -eq 1 ]; then
+            printf '%s\n' "$description" | grep -Eiq -e "$1" || {
+                result=$?
+                [ "$result" -eq 1 ] || return "$result"
+                continue
+            }
+        fi
+        print_ticket_row "$ticket" "$description" || return 1
+        printed=true
+    done <<EOF
+$tickets
+EOF
+    [ "$printed" = true ] || printf '  -\n'
+)
+
 list_board() {
     if [ "$#" -eq 1 ]; then
         # Validate the pattern even if there are no tickets.
@@ -62,21 +99,7 @@ list_board() {
 
     for status_dir in $status_dirs; do
         printf '%s:\n' "${status_dir#*-}"
-        printed=false
-        for ticket in "$board/$status_dir"/*.md; do
-            [ -f "$ticket" ] || continue
-            description=$(ticket_description "$ticket") || return 1
-            if [ "$#" -eq 1 ]; then
-                printf '%s\n' "$description" | grep -Eiq -e "$1" || {
-                    result=$?
-                    [ "$result" -eq 1 ] || return "$result"
-                    continue
-                }
-            fi
-            print_ticket_row "$ticket" "$description" || return 1
-            printed=true
-        done
-        [ "$printed" = true ] || printf '  -\n'
+        list_status "$board/$status_dir" "$@" || return "$?"
     done
 }
 
