@@ -1,12 +1,12 @@
 ---
 name: tickets
-description: a system for agents to organize past, present, and future tasks in a project. use this skill when working on a coding task to understand how to use the tickets system
+description: a system for agents to organize past, present, and future tasks in a project. use this skill before doing any research or code changes
 ---
 ## initial ticket system setup
 follow these instructions if the current project does not yet have a .tickets directory:
 1. create a .tickets directory in the root of the project
 2. create subdirectories 1-todo, 2-active, 3-done inside of .tickets
-
+3. ensure the project .gitconfig is set to copy git notes after rebases so they don't get erased
 
 ## making a ticket
 criteria to warrant making a new ticket for some candidate task:
@@ -24,11 +24,16 @@ when making a ticket for the user's current request:
 be careful not to create a duplicate of an existing ticket; always check the todo and active directories before making a ticket.
 
 
+## committing code changes for a ticket
+if the ticket you are currently working on involves code changes, always git commit the changes after completing it and moving the ticket status to done.
+after making the git commit, add a git note in the 'ticket' namespace that specifies the ticket id associated with the commit.
+
+
 ## ticket statuses
 the .tickets directory contains subdirectories that represent the different statuses a ticket can be in.
 
 ### 1-todo
-all tickets except for the ones tracking the user's current request start in the todo status.
+all tickets start in the todo status.
 these tickets represent future planned work that is suspected to be worthwhile to complete at some point.
 tickets can sit in this status for a long time. they need to be double-checked before being started to ensure they are not stale / irrelevant.
 
@@ -80,22 +85,41 @@ the header is designed to be machine parseable, perfect for the `head` command f
 
 $description is a 1-2 sentence line that explains what the ticket aims to do, designed to provide maximum context when grepped in bulk alongside other tickets' descriptions.
 $tags is a comma and space separated list of tags that categorize the ticket:
-- use one of feature, bug, chore, research to describe the type of ticket
+- always use one of "feature", "bug", "chore", "research" to describe the type of ticket
 - use feature names that the ticket affects; scan existing tickets to see what feature names they use to avoid creating two different tags for the same feature
 $pid is the ticket id of the parent ticket to this ticket (if there is one; leave blank if none)
 $date is the date the ticket was made (formatted as YYYY-MM-DD)
 
 ### Body
 the body contains the majority of information relating to the ticket.
+all text in the ticket body must:
+- respect an 80 character width limit; split up lines longer than 80 characters.
+- follow ASD-STE100 Simplified Technical English
 
 $context is a multi sentence text block that explains the motivation behind the ticket's ask.
 $plan is a bullet list of expected steps that need to be done to complete the ticket.
 $criteria is a brief bullet list of what the end state of the project is expected to be after this ticket is properly completed
-$events is an extensive audit log of updates to the ticket: changed requirements, ticket progress, blockers, added subtickets, discoveries, experiment results, and any other notable events. it starts empty.
 
-all text in the ticket body must:
-- respect an 80 character width limit; split up lines longer than 80 characters.
-- follow ASD-STE100 Simplified Technical English
+#### Events
+$events is an extensive audit log of updates to the ticket
+it captures events such as:
+- changed ticket requirements (ALTER)
+- a subticket was created (SUBTICKET)
+- discovered blockerswhile working on the ticket that prevent reaching the acceptance criteria (NOTE)
+- discovered differences between the planned implementation steps and what was actually done (NOTE)
+
+each log entry in $events should be formatted like so:
+```
+[$type]
+$details
+
+```
+
+where $type is an enum and can be one of the following:
+- CREATE: the first event in any ticket. details is always 'ticket created.'
+- ALTER: some part of the ticket context / plan / criteria / header section was modified. details uses `diff` format to indicate the change
+- NOTE: the event is a notable step for achieving the goal the ticket (whether good or bad). details briefly describes the notable step
+- SUBTICKET: a subticket for this ticket was made. details is formatted as 'subticket created: $id | $description' where $id and $description are that of the subticket
 
 
 

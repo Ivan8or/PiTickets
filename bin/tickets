@@ -1,3 +1,148 @@
 #!/bin/sh
 
+status_dirs='3-done 1-todo 2-active'
 
+usage() {
+    printf '%s\n' 'Usage: tickets [command]' '' 'Commands:' \
+        '  init          Create a tickets board in the current directory.' \
+        '  list [query]  List tickets by status, optionally filtering descriptions.' \
+        '                The query is a case-insensitive extended regex.' \
+        '  show <id>     Print a ticket by its 8-digit hexadecimal ID.' \
+        '  help          Show this help (default).'
+}
+
+usage_error() {
+    usage >&2
+    exit 2
+}
+
+find_board() {
+    dir=$cwd
+    while :; do
+        board=${dir%/}/.tickets
+        if [ -d "$board" ]; then
+            return 0
+        fi
+        # Init must also reject a file or broken symlink at this path.
+        if [ "$subcommand" = init ] && { [ -e "$board" ] || [ -L "$board" ]; }; then
+            return 0
+        fi
+        [ "$dir" = / ] && return 1
+        dir=${dir%/*}
+        dir=${dir:-/}
+    done
+}
+
+ticket_description() {
+    awk '
+        /^---[[:space:]]*$/ { exit }
+        /^description:/ {
+            sub(/^description:[[:blank:]]*/, "")
+            sub(/\r$/, "")
+            print
+            exit
+        }
+    ' "$1"
+}
+
+# Use this formatter by default for ticket lists on stdout.
+# Arguments: ticket path and header description.
+print_ticket_row() (
+    filename=${1##*/}
+    id=${filename%.md}
+    id=${id##*-}
+    printf '  %s | %s\n' "$id" "$2"
+)
+
+list_board() {
+    if [ "$#" -eq 1 ]; then
+        # Validate the pattern even if there are no tickets.
+        grep -Ei -e "$1" /dev/null || [ "$?" -eq 1 ] || return 2
+    fi
+
+    for status_dir in $status_dirs; do
+        printf '%s:\n' "${status_dir#*-}"
+        printed=false
+        for ticket in "$board/$status_dir"/*.md; do
+            [ -f "$ticket" ] || continue
+            description=$(ticket_description "$ticket") || return 1
+            if [ "$#" -eq 1 ]; then
+                printf '%s\n' "$description" | grep -Eiq -e "$1" || {
+                    result=$?
+                    [ "$result" -eq 1 ] || return "$result"
+                    continue
+                }
+            fi
+            print_ticket_row "$ticket" "$description" || return 1
+            printed=true
+        done
+        [ "$printed" = true ] || printf '  -\n'
+    done
+}
+
+show_ticket() {
+    case $1 in
+        *[!0123456789abcdefABCDEF]*) usage_error ;;
+        ????????) ;;
+        *) usage_error ;;
+    esac
+
+    match=
+    for status_dir in $status_dirs; do
+        for ticket in "$board/$status_dir"/*-"$1".md; do
+            [ -f "$ticket" ] || continue
+            if [ -n "$match" ]; then
+                printf 'fatal: multiple tickets have ID: %s\n' "$1" >&2
+                return 1
+            fi
+            match=$ticket
+        done
+    done
+    if [ -z "$match" ]; then
+        printf 'fatal: ticket not found: %s\n' "$1" >&2
+        return 1
+    fi
+    cat "$match"
+}
+
+init_board() {
+    if find_board; then
+        printf 'fatal: .tickets already exists: %s\n' "$board" >&2
+        exit 1
+    fi
+    board=${cwd%/}/.tickets
+    mkdir "$board" || exit 1
+    for status_dir in $status_dirs; do
+        mkdir "$board/$status_dir" || exit 1
+    done
+    printf 'Initialized empty tickets board in %s/\n' "$board"
+}
+
+subcommand=${1-help}
+case $subcommand in
+    help)
+        [ "$#" -le 1 ] || usage_error
+        usage
+        exit
+        ;;
+    init) [ "$#" -eq 1 ] || usage_error ;;
+    list) [ "$#" -le 2 ] || usage_error ;;
+    show) [ "$#" -eq 2 ] || usage_error ;;
+    *) usage_error ;;
+esac
+
+cwd=$(pwd -P) || exit 1
+if [ "$subcommand" = init ]; then
+    init_board
+    exit
+fi
+if ! find_board; then
+    printf 'fatal: not a tickets board (or any of the parent directories): .tickets\n' >&2
+    exit 1
+fi
+
+shift
+case $subcommand in
+    list) list_board "$@" ;;
+    show) show_ticket "$1" ;;
+esac
