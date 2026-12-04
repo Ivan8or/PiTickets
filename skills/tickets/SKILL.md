@@ -2,11 +2,6 @@
 name: tickets
 description: a system for agents to organize past, present, and future tasks in a project. use this skill when working on a coding task to understand how to use the tickets system
 ---
-
-# Tickets Overview
-tickets lets agents enqueue future tasks, reflect on past tasks, and document present task(s) requested by the user. 
-
-
 ## initial ticket system setup
 follow these instructions if the current project does not yet have a .tickets directory:
 1. create a .tickets directory in the root of the project
@@ -14,13 +9,17 @@ follow these instructions if the current project does not yet have a .tickets di
 
 
 ## making a ticket
-tickets can be made at any time, but are most commonly made:
-- upon the user making a request that meets our new ticket criteria
-- after discovering either an issue or a missing functionality while in the process of reviewing or writing code for the user / for another ticket.
-
 criteria to warrant making a new ticket for some candidate task:
 - a non-trivial amount of work is required to complete the candidate task
 - completion of the candidate task will have a lasting impact / the results will be valuable to retain
+
+tickets can be made:
+- in response to the user's current request if it meets our new ticket criteria
+- after discovering either an issue or a missing functionality while in the process of reviewing or writing code for the user / for another ticket.
+
+when making a ticket for the user's current request:
+- you can optionally make additional subtickets if the request is large enough to be split into parts
+- remember to make the ticket before starting on the work; the ticket must exist first
 
 be careful not to create a duplicate of an existing ticket; always check the todo and active directories before making a ticket.
 
@@ -92,7 +91,12 @@ the body contains the majority of information relating to the ticket.
 $context is a multi sentence text block that explains the motivation behind the ticket's ask.
 $plan is a bullet list of expected steps that need to be done to complete the ticket.
 $criteria is a brief bullet list of what the end state of the project is expected to be after this ticket is properly completed
-$events is an extensive timeline / audit log of updates to the ticket: changed requirements, ticket progress, blockers, added subtickets, discoveries, experiment results, and any other notable events
+$events is an extensive audit log of updates to the ticket: changed requirements, ticket progress, blockers, added subtickets, discoveries, experiment results, and any other notable events. it starts empty.
+
+all text in the ticket body must:
+- respect an 80 character width limit; split up lines longer than 80 characters.
+- follow ASD-STE100 Simplified Technical English
+
 
 
 
