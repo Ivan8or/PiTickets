@@ -62,9 +62,8 @@ the $priority and $name of a ticket can be modified at any time as deemed necess
 a ticket file has the following structure:
 ```
 description: $description
-tags: $tags
+type: $type
 parent: $pid
-date: $date
 ---
 # Context
 $context
@@ -85,11 +84,8 @@ this structure has two main sections: the header, and the body.
 the header is designed to be machine parseable, perfect for the `head` command followed by regex or other filtering to allow ai assistants to quickly search through many tickets for relevant context.
 
 $description is a 1-2 sentence line that explains what the ticket aims to do, designed to provide maximum context when grepped in bulk alongside other tickets' descriptions.
-$tags is a comma and space separated list of tags that categorize the ticket:
-- always use one of "feature", "bug", "chore", "research" to describe the type of ticket
-- use feature names that the ticket affects; scan existing tickets to see what feature names they use to avoid creating two different tags for the same feature
-$pid is the ticket id of the parent ticket to this ticket (if there is one; leave blank if none)
-$date is the date the ticket was made (formatted as YYYY-MM-DD)
+$type is one of "feature", "bug", "chore", "research"
+$pid is the ticket id of the parent ticket to this ticket (if there is one; set to "n/a" if none)
 
 ### Body
 the body contains the majority of information relating to the ticket.
