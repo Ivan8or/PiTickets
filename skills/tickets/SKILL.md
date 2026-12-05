@@ -79,19 +79,19 @@ $events
 ```
 
 this structure has two main sections: the header, and the body.
+all text in the ticket should follow ASD-STE100 Simplified Technical English.
+
 
 ### Header
 the header is designed to be machine parseable, perfect for the `head` command followed by regex or other filtering to allow ai assistants to quickly search through many tickets for relevant context.
 
-$description is a 1-2 sentence line that explains what the ticket aims to do, designed to provide maximum context when grepped in bulk alongside other tickets' descriptions.
+$description is a 1-2 sentence line that explains what the ticket aims to do. write it with `grep`pability in mind.
 $type is one of "feature", "bug", "chore", "research"
 $pid is the ticket id of the parent ticket to this ticket (if there is one; set to "n/a" if none)
 
 ### Body
 the body contains the majority of information relating to the ticket.
-all text in the ticket body must:
-- respect an 80 character width limit; split up lines longer than 80 characters.
-- follow ASD-STE100 Simplified Technical English
+all text in the ticket body must respect an 80 character width limit; split up lines longer than 80 characters.
 
 $context is a multi sentence text block that explains the motivation behind the ticket's ask.
 $plan is a bullet list of expected steps that need to be done to complete the ticket.
