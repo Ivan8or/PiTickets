@@ -5,7 +5,8 @@ status_dirs='3-done 1-todo 2-active'
 usage() {
     printf '%s\n' 'Usage: tickets [command]' '' 'Commands:' \
         '  init          Create a tickets board in the current directory.' \
-        '  list [query]  List tickets by status, most recently modified first.' \
+        '  list [query]  List tickets by status, newest file creation time first.' \
+        '                Use modification time if ls lacks creation-time sorting.' \
         '                Optionally filter descriptions by a case-insensitive extended regex.' \
         '  show <id>     Print a ticket by its 8-digit hexadecimal ID.' \
         '  help          Show this help (default).'
@@ -54,13 +55,17 @@ print_ticket_row() (
     printf '  %s | %s\n' "$id" "$2"
 )
 
-tickets_by_mtime() (
+tickets_by_creation_time() (
     set --
     for ticket in ./*.md; do
         [ -f "$ticket" ] && set -- "$@" "$ticket"
     done
+    [ "$#" -gt 0 ] || return 0
+    if ls --time=birth -d . >/dev/null 2>&1; then
+        set -- --time=birth "$@"
+    fi
     # Ticket names are single-line; keep spaces and backslashes literal.
-    [ "$#" -eq 0 ] || QUOTING_STYLE=literal ls -1tdL "$@"
+    QUOTING_STYLE=literal ls -1tdL "$@"
 )
 
 list_status() (
@@ -71,7 +76,7 @@ list_status() (
         return
     fi
     cd "$status_path" || return 1
-    tickets=$(tickets_by_mtime) || return 1
+    tickets=$(tickets_by_creation_time) || return 1
     printed=false
     while IFS= read -r ticket; do
         [ -n "$ticket" ] || continue
