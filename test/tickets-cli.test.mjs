@@ -46,18 +46,25 @@ test("list and show use the leading ID, not a hex word in the title", (t) => {
 	assert.equal(found.stdout, other);
 });
 
-test("legacy filenames still work and count toward duplicate IDs", (t) => {
+test("list and show ignore filenames without a leading ID and title", (t) => {
 	const { write, run } = board(t);
-	const content = write("1-todo", "2-rename-ticket-files-61ba3e9d.md", "Rename the tickets");
+	write("1-todo", "2-rename-ticket-files-61ba3e9d.md", "Legacy ticket");
+	write("1-todo", "deadbeef-.md", "Ticket without a title");
 	const listed = run("list");
 	assert.equal(listed.status, 0, listed.stderr);
-	assert.match(listed.stdout, /^todo:\n  61ba3e9d \| Rename the tickets$/m);
+	assert.match(listed.stdout, /^todo:\n  -$/m);
 
-	const shown = run("show", "61ba3e9d");
-	assert.equal(shown.status, 0, shown.stderr);
-	assert.equal(shown.stdout, content);
+	for (const id of ["61ba3e9d", "deadbeef"]) {
+		const shown = run("show", id);
+		assert.equal(shown.status, 1);
+		assert.equal(shown.stderr, `fatal: ticket not found: ${id}\n`);
+	}
+});
 
-	write("3-done", "61ba3e9d-rename-ticket-files.md", "Rename the tickets");
+test("show reports duplicate IDs across statuses", (t) => {
+	const { write, run } = board(t);
+	write("1-todo", "61ba3e9d-rename-ticket-files.md", "Rename the tickets");
+	write("3-done", "61ba3e9d-retire-old-filenames.md", "Retire old filenames");
 	const duplicate = run("show", "61ba3e9d");
 	assert.equal(duplicate.status, 1);
 	assert.match(duplicate.stderr, /multiple tickets have ID: 61ba3e9d/);
