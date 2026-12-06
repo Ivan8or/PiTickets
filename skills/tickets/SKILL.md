@@ -94,7 +94,7 @@ epic tickets are designed specifically to be the parent of multiple tickets
 
 ### Body
 the body contains the majority of information relating to the ticket.
-all text in the ticket body must respect an 80 character width limit; split up lines longer than 80 characters.
+all text in the ticket body must respect a 120 character width limit; split up lines longer than 120 characters.
 
 $context is a multi sentence text block that explains the motivation behind the ticket's ask.
 $plan is a bullet list of expected steps that need to be done to complete the ticket.
