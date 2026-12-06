@@ -61,6 +61,49 @@ test("list and show ignore filenames without a leading ID and title", (t) => {
 	}
 });
 
+test("list shows only the ten newest done tickets unless --all is given", (t) => {
+	const { write, run } = board(t);
+	for (const [status, count] of [["3-done", 20], ["1-todo", 11], ["2-active", 11]]) {
+		for (let n = 1; n <= count; n++) {
+			const id = `${status[0]}${String(n).padStart(7, "0")}`;
+			write(status, `${id}-example.md`, `Ticket ${n}`);
+		}
+	}
+
+	const full = run("list", "--all");
+	assert.equal(full.status, 0, full.stderr);
+	const [done, rest] = full.stdout.split("\ntodo:\n");
+	const rows = done.split("\n");
+	assert.equal(rows.length, 21);
+	assert.equal((rest.match(/^  1\d{7} \| /gm) ?? []).length, 11);
+	assert.equal((rest.match(/^  2\d{7} \| /gm) ?? []).length, 11);
+
+	const listed = run("list");
+	assert.equal(listed.status, 0, listed.stderr);
+	assert.equal(listed.stdout, `${rows.slice(0, 11).join("\n")}\n  (and 10 more)\ntodo:\n${rest}`);
+});
+
+test("list counts only matching done tickets toward the limit", (t) => {
+	const { write, run } = board(t);
+	for (let n = 1; n <= 11; n++) {
+		const id = String(n).padStart(8, "0");
+		write("3-done", `${id}-example.md`, `Match ${n}`);
+	}
+	write("3-done", "ffffffff-other.md", "Different description");
+	write("3-done", "notes.md", "Match 1");
+
+	const exactlyTen = run("list", "^match ([1-9]|10)$");
+	assert.equal(exactlyTen.status, 0, exactlyTen.stderr);
+	assert.equal((exactlyTen.stdout.match(/^  \d{8} \| Match /gm) ?? []).length, 10);
+	assert.doesNotMatch(exactlyTen.stdout, /\(and /);
+
+	const eleven = run("list", "^match ");
+	assert.equal(eleven.status, 0, eleven.stderr);
+	assert.equal((eleven.stdout.match(/^  \d{8} \| Match /gm) ?? []).length, 10);
+	assert.match(eleven.stdout, /\n  \(and 1 more\)\ntodo:\n/);
+	assert.doesNotMatch(eleven.stdout, /Different description/);
+});
+
 test("show reports duplicate IDs across statuses", (t) => {
 	const { write, run } = board(t);
 	write("1-todo", "61ba3e9d-rename-ticket-files.md", "Rename the tickets");

@@ -270,6 +270,18 @@ test("reopening the picker removes completed tickets from the saved queue even o
 	await origin.finish({ aborted: true });
 });
 
+test("the picker checks done tickets beyond the CLI display limit", async (t) => {
+	const app = harness(t, []);
+	for (let n = 1; n <= 11; n++) {
+		const id = String(n).padStart(8, "0");
+		app.addTicket(id);
+		app.moveTicket(id, "1-todo", "3-done");
+		app.addTicket(id, "duplicate");
+	}
+	await app.origin.pick({ empty: true });
+	assert.deepEqual(app.notifications, [["No todo tickets.", "info"]]);
+});
+
 test("reopening the picker clears the saved queue when no tickets remain", async (t) => {
 	const app = harness(t, [a]);
 	const { origin } = app;

@@ -5,8 +5,10 @@ status_dirs='3-done 1-todo 2-active'
 usage() {
     printf '%s\n' 'Usage: tickets [command]' '' 'Commands:' \
         '  init          Create a tickets board in the current directory.' \
-        '  list [query]  List tickets by status, newest file creation time first.' \
+        '  list [--all] [--] [query]' \
+        '                List tickets by status, newest file creation time first.' \
         '                Use modification time if ls lacks creation-time sorting.' \
+        '                Show only 10 done tickets unless --all is given.' \
         '                Optionally filter descriptions by a case-insensitive extended regex.' \
         '  show <id>     Print a ticket by its 8-digit hexadecimal ID.' \
         '  help          Show this help (default).' '' \
@@ -78,15 +80,18 @@ tickets_by_creation_time() (
 )
 
 list_status() (
-    status_path=$1
+    status_dir=$1
     shift
+    status_path=$board/$status_dir
     if [ ! -d "$status_path" ]; then
         printf '  -\n'
         return
     fi
     cd "$status_path" || return 1
     tickets=$(tickets_by_creation_time) || return 1
-    printed=false
+    limit=0
+    [ "$status_dir" != 3-done ] || limit=$done_limit
+    matched=0
     while IFS= read -r ticket; do
         [ -n "$ticket" ] || continue
         id=$(ticket_id "$ticket") || continue
@@ -98,12 +103,19 @@ list_status() (
                 continue
             }
         fi
+        matched=$((matched + 1))
+        if [ "$limit" -gt 0 ] && [ "$matched" -gt "$limit" ]; then
+            continue
+        fi
         printf '  %s | %s\n' "$id" "$description" || return 1
-        printed=true
     done <<EOF
 $tickets
 EOF
-    [ "$printed" = true ] || printf '  -\n'
+    if [ "$matched" -eq 0 ]; then
+        printf '  -\n'
+    elif [ "$limit" -gt 0 ] && [ "$matched" -gt "$limit" ]; then
+        printf '  (and %s more)\n' "$((matched - limit))"
+    fi
 )
 
 list_board() {
@@ -114,7 +126,7 @@ list_board() {
 
     for status_dir in $status_dirs; do
         printf '%s:\n' "${status_dir#*-}"
-        list_status "$board/$status_dir" "$@" || return "$?"
+        list_status "$status_dir" "$@" || return "$?"
     done
 }
 
@@ -153,15 +165,24 @@ init_board() {
 }
 
 subcommand=${1-help}
+[ "$#" -eq 0 ] || shift
 case $subcommand in
     help)
-        [ "$#" -le 1 ] || usage_error
+        [ "$#" -eq 0 ] || usage_error
         usage
         exit
         ;;
-    init) [ "$#" -eq 1 ] || usage_error ;;
-    list) [ "$#" -le 2 ] || usage_error ;;
-    show) [ "$#" -eq 2 ] || usage_error ;;
+    init) [ "$#" -eq 0 ] || usage_error ;;
+    list)
+        done_limit=10
+        if [ "${1-}" = --all ]; then
+            done_limit=0
+            shift
+        fi
+        [ "${1-}" != -- ] || shift
+        [ "$#" -le 1 ] || usage_error
+        ;;
+    show) [ "$#" -eq 1 ] || usage_error ;;
     *) usage_error ;;
 esac
 
@@ -175,7 +196,6 @@ if ! find_board; then
     exit 1
 fi
 
-shift
 case $subcommand in
     list) list_board "$@" ;;
     show) show_ticket "$1" ;;
