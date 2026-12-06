@@ -123,6 +123,6 @@ the following explains when and how event types should be added to the log:
   something prevents the ticket from reaching all its acceptance criteria right away and needs extra work or decisions to overcome
   $details tersely explains the issue that came up
 - CORRECT
-  the user asked for a correction to part of the implementation
+  the user asked for a correction to the work the assistant made during completion of the ticket
   $details tersely explains what the desired change is, then on separate lines specifies old and new behavior as old: ... and new: ... 
 
