@@ -51,13 +51,12 @@ these tickets generally do not receive further updates, and mainly exist to allo
 
 ## ticket name structure
 ticket files are named in a specific format:
-`$priority-$name-$id.md`
+`$id-$name.md`
 
-$priority is an integer value from 1-5, with 1 being the highest priority and 5 being the lowest.
-$name is a hyphen separated descriptive title (roughly 3 to 10 words) that holds a succinct description of the aim of the ticket.
 $id is an 8 character randomly generated hexadecimal string that acts as a unique identifier for the ticket.
+$name is a hyphen separated descriptive title (roughly 3 to 10 words) that holds a succinct description of the aim of the ticket.
 
-the $priority and $name of a ticket can be modified at any time as deemed necessary, but the identifier must not be changed after initial creation.
+the $name of a ticket can be modified at any time as deemed necessary, but the $id must not be changed after initial creation.
 
 
 ## ticket file structure
