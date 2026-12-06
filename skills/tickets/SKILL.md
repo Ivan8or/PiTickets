@@ -2,11 +2,13 @@
 name: tickets
 description: a system for agents to organize past, present, and future tasks in a project. use this skill to understand the tickets system before doing any research or code changes
 ---
+
 ## initial ticket system setup
 follow these instructions if the current project does not yet have a .tickets directory:
 1. create a .tickets directory in the root of the project
 2. create subdirectories 1-todo, 2-active, 3-done inside of .tickets
 3. ensure the project .gitconfig is set to copy git notes after rebases so they don't get erased
+4. ensure .tickets is in .gitignore
 
 ## making a ticket
 criteria to warrant making a new ticket for some candidate task:
@@ -99,11 +101,6 @@ $criteria is a brief bullet list of what the end state of the project is expecte
 
 #### Events
 $events is an extensive audit log of updates to the ticket
-it captures events such as:
-- changed ticket requirements (ALTER)
-- a subticket was created (SUBTICKET)
-- discovered blockerswhile working on the ticket that prevent reaching the acceptance criteria (NOTE)
-- discovered differences between the planned implementation steps and what was actually done (NOTE)
 
 each log entry in $events should be formatted like so:
 ```
@@ -115,10 +112,11 @@ $details
 where $type is an enum and can be one of the following:
 - CREATE: the first event in any ticket. details is always 'ticket created.'
 - ALTER: some part of the ticket context / plan / criteria / header section was modified. details uses `diff` format to indicate the change
-- NOTE: the event is a notable step for achieving the goal the ticket (whether good or bad). details briefly describes the notable step
+- NOTE: something unexpected came up. very tersely explain the situation
 - SUBTICKET: a subticket for this ticket was made. details is formatted as 'subticket created: $id | $description' where $id and $description are that of the subticket
 
-
-
-
-
+the following events should be added to the log:
+- changed ticket requirements (ALTER)
+- a subticket was created (SUBTICKET)
+- discovered blockers while working on the ticket that prevent reaching the acceptance criteria (NOTE)
+- discovered differences between the planned implementation steps and what was actually done (NOTE)
