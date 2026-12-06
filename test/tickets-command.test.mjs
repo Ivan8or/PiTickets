@@ -16,7 +16,11 @@ const dependencies = join(installation, "node_modules", "@earendil-works");
 mkdirSync(dependencies, { recursive: true });
 const tuiPackage = findPackageJSON("@earendil-works/pi-tui", import.meta.url);
 symlinkSync(dirname(tuiPackage), join(dependencies, "pi-tui"), "junction");
-const { default: ticketsCommands } = await import(pathToFileURL(join(installation, "extensions", "tickets-commands.ts")));
+const {
+	default: ticketsCommands,
+	parseTicketInvocation,
+	resolveTicketIds,
+} = await import(pathToFileURL(join(installation, "extensions", "tickets-commands", "index.ts")));
 
 const [a, b, c, d] = ["00000001", "00000002", "00000003", "00000004"];
 const label = (id) => `${id} | Test ticket ${id}`;
@@ -121,6 +125,10 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 				settled.resolve();
 				await setImmediate();
 			},
+			async runTickets(ids) {
+				await command(ids.join(" "), ctx);
+				await setImmediate();
+			},
 			async pick({ empty = false } = {}) {
 				pickerReady = Promise.withResolvers();
 				const handled = command("", ctx);
@@ -187,6 +195,51 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	assert.deepEqual(app.prompts, [`complete ticket ${id}`]);
 	await first.finish();
 	await first.runFinished;
+});
+
+test("resolves explicit ticket prefixes across statuses in argument order", async (t) => {
+	const [firstId, secondId] = ["12345678", "87654321"];
+	const app = harness(t, [firstId, secondId]);
+	app.moveTicket(firstId, "1-todo", "3-done");
+
+	assert.deepEqual(await resolveTicketIds(app.origin.ctx.cwd, [secondId.slice(0, 4), firstId]), [
+		{ id: secondId, label: label(secondId) },
+		{ id: firstId, label: label(firstId) },
+	]);
+});
+
+test("rejects ambiguous explicit ticket IDs", async (t) => {
+	const app = harness(t);
+	await app.origin.runTickets(["0000000"]);
+
+	assert.equal(app.sessions.length, 1);
+	assert.deepEqual(app.notifications, [["ambiguous ticket '0000000'", "error"]]);
+});
+
+test("runs explicit ticket IDs in argument order with the default model", async (t) => {
+	const defaultModel = { provider: "test", id: "default" };
+	const selectedModel = { provider: "test", id: "selected" };
+	const app = harness(t, [a, b], { defaultModel, selectedModel, models: [defaultModel, selectedModel] });
+	await app.origin.runTickets([b, a]);
+
+	const first = await app.origin.switched;
+	assert.equal(first.title, label(b));
+	assert.deepEqual(first.model(), defaultModel);
+	await first.finish();
+
+	const second = await first.switched;
+	assert.equal(second.title, label(a));
+	assert.deepEqual(second.model(), defaultModel);
+	await second.finish();
+	await first.runFinished;
+	assert.deepEqual(app.prompts, [`complete ticket ${b}`, `complete ticket ${a}`]);
+	assert.deepEqual(app.promptModels, [defaultModel, defaultModel]);
+});
+
+test("parses the tickets startup command after Pi options", () => {
+	assert.deepEqual(parseTicketInvocation(["--model", "test/default", "tickets", a, b]), [a, b]);
+	assert.deepEqual(parseTicketInvocation(["--", "tickets", a]), [a]);
+	assert.equal(parseTicketInvocation(["review", "tickets", a]), undefined);
 });
 
 test("uses the currently selected model for every ticket session", async (t) => {

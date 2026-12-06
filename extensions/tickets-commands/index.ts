@@ -20,6 +20,15 @@ interface TicketQueue {
 	advancing?: boolean;
 	interrupted?: boolean;
 	closed?: boolean;
+	useDefaultModel?: boolean; // Do not carry the current session's model into new ticket sessions.
+}
+
+interface StartupTicketRun {
+	ids: string[];
+	tickets: Ticket[];
+	messages: string[];
+	nextMessage: number;
+	dispatched: boolean;
 }
 
 interface PendingModelSelection {
@@ -31,8 +40,12 @@ interface PendingModelSelection {
 // Pi reloads the extension when it switches sessions. Share only live ticket
 // queues and the model selection being handed to a new ticket session.
 const liveQueuesKey = Symbol.for("pi-tickets.live-queues");
+const startupTicketRunKey = Symbol.for("pi-tickets.startup-run");
+const startupTicketInvocationSeenKey = Symbol.for("pi-tickets.startup-invocation-seen");
 const scope = globalThis as typeof globalThis & {
 	[liveQueuesKey]?: Map<string, TicketQueue>;
+	[startupTicketRunKey]?: StartupTicketRun;
+	[startupTicketInvocationSeenKey]?: boolean;
 	__piTicketsPendingModel?: PendingModelSelection;
 };
 const liveQueues = scope[liveQueuesKey] ??= new Map<string, TicketQueue>();
@@ -101,6 +114,64 @@ async function readTodo(board: string): Promise<Ticket[]> {
 		}
 	}
 	return todo.sort((a, b) => b.created - a.created || a.filename.localeCompare(b.filename));
+}
+
+export async function resolveTicketIds(cwd: string, prefixes: string[]): Promise<Ticket[]> {
+	if (prefixes.length === 0) throw new Error("Usage: pi tickets <id>...");
+	const board = await findBoard(cwd);
+	const statuses = ["3-done", "1-todo", "2-active"] as const;
+	const tickets: Ticket[] = [];
+
+	for (const prefix of prefixes) {
+		if (!/^[\da-fA-F]{1,8}$/.test(prefix)) throw new Error(`invalid ticket ID '${prefix}'`);
+		const matches: { id: string; path: string }[] = [];
+		for (const status of statuses) {
+			let filenames: string[];
+			try {
+				filenames = await readdir(join(board, status));
+			} catch (error) {
+				if (isMissingPath(error)) continue;
+				throw error;
+			}
+			for (const filename of filenames) {
+				const match = ticketFilename.exec(filename);
+				if (!match || !match[1].startsWith(prefix)) continue;
+				const path = join(board, status, filename);
+				if ((await statIfPresent(path))?.isFile()) matches.push({ id: match[1], path });
+			}
+		}
+		if (matches.length > 1) throw new Error(`ambiguous ticket '${prefix}'`);
+		if (matches.length === 0) throw new Error(`fatal: ticket not found: ${prefix}`);
+		const { id, path } = matches[0];
+		tickets.push({ id, label: `${id} | ${readDescription(await readFile(path, "utf8"))}` });
+	}
+	return tickets;
+}
+
+const valueFlags = new Set([
+	"--provider", "--model", "--api-key", "--system-prompt", "--append-system-prompt", "--mode", "--name", "-n",
+	"--session", "--session-id", "--fork", "--session-dir", "--agent-dir", "--models", "--tools", "-t",
+	"--exclude-tools", "-xt", "--thinking", "--extension", "-e", "--skill", "--prompt-template", "--theme",
+	"--use-theme", "--tui-mode", "--export",
+]);
+const booleanFlags = new Set([
+	"--continue", "-c", "--resume", "-r", "--no-session", "--no-tools", "-nt", "--no-builtin-tools", "-nbt",
+	"--no-extensions", "-ne", "--no-mcp", "--no-skills", "-ns", "--no-prompt-templates", "-np", "--no-themes",
+	"--no-context-files", "-nc", "--print", "-p", "--verbose", "--approve", "-a", "--no-approve", "-na",
+	"--offline", "--help", "-h", "--version", "-v",
+]);
+
+// Pi treats positional arguments as prompts. Recognize the tickets form so its prompts can be intercepted at startup.
+export function parseTicketInvocation(args: string[] = process.argv.slice(2)): string[] | undefined {
+	let index = 0;
+	while (index < args.length && args[index] !== "--" && args[index].startsWith("-")) {
+		const flag = args[index].split("=", 1)[0];
+		if (valueFlags.has(flag)) index += args[index].includes("=") ? 1 : 2;
+		else if (booleanFlags.has(flag)) index++;
+		else return undefined;
+	}
+	if (args[index] === "--") index++;
+	return args[index] === "tickets" ? args.slice(index + 1) : undefined;
 }
 
 async function readDone(board: string): Promise<Set<string>> {
@@ -236,7 +307,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 			return;
 		}
 
-		const selectedModel = ctx.model
+		const selectedModel = !queue.useDefaultModel && ctx.model
 			? { provider: ctx.model.provider, id: ctx.model.id }
 			: undefined;
 		if (selectedModel) scope.__piTicketsPendingModel = selectedModel;
@@ -247,7 +318,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 				},
 				withSession: async (replacement) => {
 					const id = replacement.sessionManager.getSessionId();
-					const next: TicketQueue = { current: ticket, pending };
+					const next: TicketQueue = { current: ticket, pending, useDefaultModel: queue.useDefaultModel };
 					liveQueues.set(id, next);
 					try {
 						const currentModel = replacement.model;
@@ -305,65 +376,124 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 	}
 }
 
-export default function ticketsCommands(pi: ExtensionAPI) {
-	const foreign: TicketQueue = { pending: [] };
-	let waiting = false;
-	pi.on("session_shutdown", (_event, ctx) => {
-		foreign.closed = true;
-		const id = ctx.sessionManager.getSessionId();
-		const current = liveQueues.get(id);
-		if (current) {
-			current.closed = true;
-			liveQueues.delete(id);
-		}
-	});
-	pi.on("session_start", async (event, ctx) => {
-		if (event.reason !== "new") return;
-		const pending = scope.__piTicketsPendingModel;
-		if (!pending) return;
-		scope.__piTicketsPendingModel = undefined;
+export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> {
+	const register = () => {
+		const foreign: TicketQueue = { pending: [] };
+		let waiting = false;
+		pi.on("session_shutdown", (_event, ctx) => {
+			foreign.closed = true;
+			const id = ctx.sessionManager.getSessionId();
+			const current = liveQueues.get(id);
+			if (current) {
+				current.closed = true;
+				liveQueues.delete(id);
+			}
+		});
+		pi.on("session_start", async (event, ctx) => {
+			if (event.reason !== "new") return;
+			const pending = scope.__piTicketsPendingModel;
+			if (!pending) return;
+			scope.__piTicketsPendingModel = undefined;
 
-		const model = ctx.modelRegistry.find(pending.provider, pending.id);
-		if (!model) {
-			pending.error = `Model ${pending.provider}/${pending.id} is not available in the ticket session.`;
-			return;
-		}
-		try {
-			if (!(await pi.setModel(model))) {
-				pending.error = `Could not select ${pending.provider}/${pending.id} for ticket completion.`;
+			const model = ctx.modelRegistry.find(pending.provider, pending.id);
+			if (!model) {
+				pending.error = `Model ${pending.provider}/${pending.id} is not available in the ticket session.`;
+				return;
 			}
-		} catch (error) {
-			const detail = error instanceof Error ? error.message : error;
-			pending.error = `Could not select ${pending.provider}/${pending.id}: ${detail}`;
-		}
-	});
-	pi.on("agent_settled", (event, ctx) => {
-		// Pi can become idle because a turn was interrupted or its session was switched.
-		if (!event.aborted) return;
-		const queue = liveQueues.get(ctx.sessionManager.getSessionId());
-		if (queue) queue.interrupted = true;
-		else foreign.pending = [];
-	});
-	pi.registerEntryRenderer<string>(summaryType, (entry, _options, theme) =>
-		new Text(`${theme.fg("accent", summaryTitle)}\n${entry.data ?? ""}`, 1, 0),
-	);
-	pi.registerCommand("tickets", {
-		description: "Select todo tickets or edit the ticket queue",
-		handler: async (_args, ctx) => {
-			if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
-			const queue = liveQueues.get(ctx.sessionManager.getSessionId()) ?? foreign;
-			if (queue.closed || queue.advancing || queue.picker) return;
-			queue.picker = editQueue(ctx, queue, waiting || Boolean(queue.current));
 			try {
-				await queue.picker;
-			} finally {
-				queue.picker = undefined;
+				if (!(await pi.setModel(model))) {
+					pending.error = `Could not select ${pending.provider}/${pending.id} for ticket completion.`;
+				}
+			} catch (error) {
+				const detail = error instanceof Error ? error.message : error;
+				pending.error = `Could not select ${pending.provider}/${pending.id}: ${detail}`;
 			}
-			if (queue === foreign && !waiting && !queue.closed && queue.pending.length) {
-				waiting = true;
-				// Return control to the editor so /tickets can be opened again while we wait.
-				void runQueue(ctx, queue).finally(() => { waiting = false; });
+		});
+		pi.on("agent_settled", (event, ctx) => {
+			// Pi can become idle because a turn was interrupted or its session was switched.
+			if (!event.aborted) return;
+			const queue = liveQueues.get(ctx.sessionManager.getSessionId());
+			if (queue) queue.interrupted = true;
+			else foreign.pending = [];
+		});
+		pi.registerEntryRenderer<string>(summaryType, (entry, _options, theme) =>
+			new Text(`${theme.fg("accent", summaryTitle)}\n${entry.data ?? ""}`, 1, 0),
+		);
+		// Pi submits `tickets` and each positional ID as separate initial prompts. Consume them before the model sees them.
+		pi.on("input", (event) => {
+			const startup = scope[startupTicketRunKey];
+			if (!startup || startup.dispatched) return;
+			if (event.text !== startup.messages[startup.nextMessage]) {
+				scope[startupTicketRunKey] = undefined;
+				return;
 			}
-		},
+			startup.nextMessage++;
+			if (startup.nextMessage === startup.messages.length) {
+				startup.dispatched = true;
+				setTimeout(() => pi.sendUserMessage("/tickets", { expandPromptTemplates: true }), 0);
+			}
+			return { action: "handled" };
+		});
+		pi.registerCommand("tickets", {
+			description: "Run ticket IDs or select/edit the ticket queue",
+			handler: async (args, ctx) => {
+				const startup = scope[startupTicketRunKey];
+				if (startup?.dispatched) {
+					scope[startupTicketRunKey] = undefined;
+					if (ctx.mode !== "tui") return ctx.ui.notify("pi tickets requires interactive mode.", "error");
+					void runQueue(ctx, { pending: startup.tickets, useDefaultModel: true });
+					return;
+				}
+				if (args.trim()) {
+					if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
+					try {
+						const tickets = await resolveTicketIds(ctx.cwd, args.trim().split(/\s+/));
+						void runQueue(ctx, { pending: tickets, useDefaultModel: true });
+					} catch (error) {
+						ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+					}
+					return;
+				}
+				if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
+				const queue = liveQueues.get(ctx.sessionManager.getSessionId()) ?? foreign;
+				if (queue.closed || queue.advancing || queue.picker) return;
+				queue.picker = editQueue(ctx, queue, waiting || Boolean(queue.current));
+				try {
+					await queue.picker;
+				} finally {
+					queue.picker = undefined;
+				}
+				if (queue === foreign && !waiting && !queue.closed && queue.pending.length) {
+					waiting = true;
+					// Return control to the editor so /tickets can be opened again while we wait.
+					void runQueue(ctx, queue).finally(() => { waiting = false; });
+				}
+			},
+		});
+	};
+
+	if (scope[startupTicketInvocationSeenKey]) {
+		register();
+		return;
+	}
+	scope[startupTicketInvocationSeenKey] = true;
+	const ids = parseTicketInvocation();
+	if (!ids) {
+		register();
+		return;
+	}
+	if (ids.length === 0) return Promise.reject(new Error("Usage: pi tickets <id>..."));
+	return resolveTicketIds(process.cwd(), ids).then((tickets) => {
+		if (!process.stdin.isTTY || !process.stdout.isTTY) {
+			throw new Error("pi tickets requires an interactive terminal.");
+		}
+		scope[startupTicketRunKey] = {
+			ids,
+			tickets,
+			messages: ["tickets", ...ids],
+			nextMessage: 0,
+			dispatched: false,
+		};
+		register();
 	});
 }

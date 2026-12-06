@@ -12,7 +12,7 @@
     "@earendil-works/pi-tui": "*"
   },
   "pi": {
-    "extensions": ["./extensions/tickets-commands.ts"],
+    "extensions": ["./extensions/tickets-commands/index.ts"],
     "skills": ["./skills/tickets/SKILL.md"]
   }
 }

@@ -9,7 +9,7 @@ pi install .
 ```
 
 Start Pi in a project with a `.tickets` board, or run `/reload` in an existing
-session. The package provides the [tickets-commands](extensions/tickets-commands.ts)
+session. The package provides the [tickets-commands](extensions/tickets-commands/index.ts)
 extension and the [tickets skill](skills/tickets/SKILL.md).
 
 Type `/tickets` to open the todo picker, even while Pi is responding. Queued
@@ -41,6 +41,23 @@ ticket at a time, then opens a separate summary session without asking the model
 to write the report. If you abort a run or the turn does not finish normally,
 the queue stops in that ticket's session.
 The summary reports completed Pi runs; it does not verify or change board status.
+
+## Start an ordered ticket run from the command line
+
+Run `pi tickets <id>...` to start Pi with one or more tickets. Use full IDs or
+unique hexadecimal prefixes. The extension resolves every ID across all board
+statuses before it starts a run. It rejects an ambiguous ID with the same
+`ambiguous ticket '<prefix>'` message as the CLI. Pi runs the tickets in the
+order given and uses its default model for each ticket session.
+
+For example:
+
+```sh
+pi tickets 59167fc2 4ab2
+```
+
+This startup command requires an interactive terminal. It does not use or
+launch the standalone `tickets` CLI.
 
 ## Use the standalone CLI
 
