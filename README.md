@@ -35,11 +35,12 @@ again to add or remove tickets before work starts. During a ticket run,
 If a turn finishes while the picker is open, the queue waits for you to close it.
 Interrupting the turn stops the queued work.
 
-Each ticket gets a fresh session titled `id | description` and the user message
-`complete ticket <id>`. A single ticket leaves its session open. A batch runs one
-ticket at a time, then opens a separate summary session without asking the model
-to write the report. If you abort a run or the turn does not finish normally,
-the queue stops in that ticket's session.
+With Pi's normal session persistence enabled, each ticket gets its own saved
+session titled `id | description` and the user message `complete ticket <id>`.
+Find and reopen these sessions with `/resume`. A single ticket leaves its
+session open. A batch runs one ticket at a time, then opens a separate summary
+session without asking the model to write the report. If you abort a run or the
+turn does not finish normally, the queue stops in that ticket's session.
 The summary reports completed Pi runs; it does not verify or change board status.
 
 ## Start an ordered ticket run from the command line

@@ -16,6 +16,8 @@ const dependencies = join(installation, "node_modules", "@earendil-works");
 mkdirSync(dependencies, { recursive: true });
 const tuiPackage = findPackageJSON("@earendil-works/pi-tui", import.meta.url);
 symlinkSync(dirname(tuiPackage), join(dependencies, "pi-tui"), "junction");
+const codingAgentPackage = findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url);
+const { SessionManager } = await import(pathToFileURL(join(dirname(codingAgentPackage), "dist", "index.js")));
 const {
 	default: ticketsCommands,
 	parseTicketInvocation,
@@ -32,6 +34,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 	const selectedModel = Object.hasOwn(options, "selectedModel") ? options.selectedModel : defaultModel;
 	const models = options.models ?? [defaultModel, selectedModel].filter(Boolean);
 	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-"));
+	const sessionDirectory = join(cwd, "sessions");
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	const board = join(cwd, ".tickets");
 	for (const dir of ["1-todo", "2-active", "3-done"]) mkdirSync(join(board, dir), { recursive: true });
@@ -49,12 +52,16 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 	const summaries = [];
 	let current;
 
-	function openSession(runFinished, initialModel = defaultModel) {
+	function openSession(
+		runFinished,
+		initialModel = defaultModel,
+		sessionManager = SessionManager.create(cwd, sessionDirectory),
+	) {
 		let sessionModel = initialModel;
 		const id = `test-session-${++nextSessionId}`;
 		const hooks = new Map();
 		const switched = Promise.withResolvers();
-		let command, pickerReady, turn, reply;
+		let command, pickerReady, turn;
 		let closed = false;
 		const ctx = {
 			mode: "tui",
@@ -69,7 +76,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 			waitForIdle: async () => { await turn?.promise; },
 			sessionManager: {
 				getSessionId: () => id,
-				getBranch: () => reply ? [{ type: "message", message: { role: "assistant", stopReason: reply } }] : [],
+				getBranch: () => sessionManager.getBranch(),
 			},
 			ui: {
 				notify: (text, type) => notifications.push([text, type]),
@@ -83,12 +90,17 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 				await hooks.get("session_shutdown")({}, ctx);
 				closed = true;
 				const finished = Promise.withResolvers();
-				const session = openSession(finished.promise, defaultModel);
+				const replacementManager = SessionManager.create(cwd, sessionDirectory);
+				const session = openSession(finished.promise, defaultModel, replacementManager);
 				await session.startNewSession();
 				await setup({
-					appendSessionInfo: (title) => { session.title = title; },
-					appendCustomEntry: (_type, summary) => summaries.push(summary),
+					appendSessionInfo: (name) => replacementManager.appendSessionInfo(name),
+					appendCustomEntry: (type, data) => {
+						summaries.push(data);
+						replacementManager.appendCustomEntry(type, data);
+					},
 				});
+				session.title = replacementManager.getSessionName();
 				const run = withSession?.(session.ctx);
 				switched.resolve(session);
 				await run;
@@ -99,6 +111,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 				assert.equal(turn, undefined);
 				prompts.push(prompt);
 				promptModels.push(sessionModel);
+				sessionManager.appendMessage({ role: "user", content: prompt, timestamp: Date.now() });
 				turn = Promise.withResolvers();
 				return turn.promise;
 			},
@@ -118,7 +131,19 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 			runFinished,
 			async finish({ aborted = false, stopReason = "stop" } = {}) {
 				assert.ok(turn, "There must be a turn to finish");
-				reply = stopReason;
+				sessionManager.appendMessage({
+					role: "assistant",
+					content: [{ type: "text", text: "Finished the test ticket." }],
+					api: "test-api",
+					provider: sessionModel.provider,
+					model: sessionModel.id,
+					usage: {
+						input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+					},
+					stopReason,
+					timestamp: Date.now(),
+				});
 				await hooks.get("agent_settled")({ aborted }, ctx);
 				const settled = turn;
 				turn = undefined;
@@ -165,6 +190,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 
 	return {
 		origin: openSession(undefined, selectedModel),
+		sessionDirectory,
 		sessions,
 		prompts,
 		promptModels,
@@ -234,6 +260,28 @@ test("runs explicit ticket IDs in argument order with the default model", async 
 	await first.runFinished;
 	assert.deepEqual(app.prompts, [`complete ticket ${b}`, `complete ticket ${a}`]);
 	assert.deepEqual(app.promptModels, [defaultModel, defaultModel]);
+});
+
+test("persists each ticket run as a named, resumable session", async (t) => {
+	const app = harness(t, [a, b]);
+	await app.origin.runTickets([b, a]);
+
+	const first = await app.origin.switched;
+	await first.finish();
+	const second = await first.switched;
+	await second.finish();
+	await first.runFinished;
+
+	const sessions = await SessionManager.list(app.origin.ctx.cwd, app.sessionDirectory);
+	assert.deepEqual(
+		sessions
+			.map(({ name, firstMessage }) => ({ name, firstMessage }))
+			.sort((left, right) => left.name.localeCompare(right.name)),
+		[
+			{ name: label(a), firstMessage: `complete ticket ${a}` },
+			{ name: label(b), firstMessage: `complete ticket ${b}` },
+		],
+	);
 });
 
 test("parses the tickets startup command after Pi options", () => {
