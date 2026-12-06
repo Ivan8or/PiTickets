@@ -44,10 +44,19 @@ The summary reports completed Pi runs; it does not verify or change board status
 
 ## Use the standalone CLI
 
-Run [`bin/tickets`](bin/tickets) with `init`, `list`, `show`, or `help`. The CLI
-works without Pi or the extension. The two interfaces share only the on-disk
-`.tickets` board format.
+Run [`bin/tickets`](bin/tickets) with `init`, `list`, `show`, `diff`, or `help`.
+The CLI works without Pi or the extension. The two interfaces share only the
+on-disk `.tickets` board format.
 
 `tickets show <id>` accepts a full ticket ID or a prefix that matches exactly
 one ticket across all statuses. If more than one ticket matches, it prints
 `ambiguous ticket '<prefix>'` and exits with status 1.
+
+`tickets diff <id>` uses the same lookup as `show`. It prints the Git patches
+for commits whose notes in `refs/notes/ticket` contain the full ticket ID on a
+line by itself. A note can link a commit to several tickets by listing one ID
+per line. For merge commits, the patch is relative to the first parent.
+
+When output goes to a terminal and `less` is available, use it to scroll and
+press `q` to quit. Redirect or pipe the output to get unpaged patches. If no
+commits match, the command reports that and does not open `less`.

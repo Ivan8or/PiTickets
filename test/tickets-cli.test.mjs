@@ -8,10 +8,11 @@ import { test } from "node:test";
 
 const cli = fileURLToPath(new URL("../bin/tickets", import.meta.url));
 
-function board(t) {
+function board(t, env = process.env) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	return {
+		cwd,
 		write(status, filename, description) {
 			const dir = join(cwd, ".tickets", status);
 			mkdirSync(dir, { recursive: true });
@@ -19,8 +20,30 @@ function board(t) {
 			writeFileSync(join(dir, filename), content);
 			return content;
 		},
-		run: (...args) => spawnSync("sh", [cli, ...args], { cwd, encoding: "utf8" }),
+		run: (...args) => spawnSync("sh", [cli, ...args], { cwd, env, encoding: "utf8" }),
 	};
+}
+
+function gitBoard(t) {
+	const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+	const project = board(t, env);
+	const { cwd } = project;
+	const git = (...args) => {
+		const result = spawnSync("git", args, { cwd, env, encoding: "utf8" });
+		assert.equal(result.status, 0, result.stderr);
+		return result.stdout.trim();
+	};
+	git("init", "--quiet", "--initial-branch=main");
+	git("config", "user.name", "Ticket Test");
+	git("config", "user.email", "test@example.com");
+	const commit = (name) => {
+		const file = `${name}.txt`;
+		writeFileSync(join(cwd, file), `${name}\n`);
+		git("add", "--", file);
+		git("commit", "-m", name);
+		return git("rev-parse", "HEAD");
+	};
+	return { ...project, git, commit };
 }
 
 test("list and show use the leading ID, not a hex word in the title", (t) => {
@@ -150,4 +173,77 @@ test("show treats duplicate full IDs as ambiguous", (t) => {
 	const duplicate = run("show", "61ba3e9d");
 	assert.equal(duplicate.status, 1);
 	assert.equal(duplicate.stderr, "ambiguous ticket '61ba3e9d'\n");
+});
+
+test("diff uses the same lookup errors as show", (t) => {
+	const { write, run } = board(t);
+	write("1-todo", "61ba3e9d-first-example.md", "First example");
+	write("3-done", "61be0000-second-example.md", "Second example");
+	for (const [prefix, status] of [["61b", 1], ["deadbeef", 1], ["61*", 2]]) {
+		const diff = run("diff", prefix);
+		assert.equal(diff.status, status);
+		assert.equal(diff.stdout, "");
+		assert.equal(diff.stderr, run("show", prefix).stderr);
+	}
+});
+
+test("diff shows only patches for commits with the full ID on a line in a ticket note", (t) => {
+	const { write, run, git, commit } = gitBoard(t);
+	write("3-done", "61ba3e9d-first-example.md", "First example");
+	write("2-active", "deadbeef-second-example.md", "Second example");
+	const first = commit("first");
+	const shared = commit("shared");
+	const unrelated = commit("unrelated");
+	const unnoted = commit("unnoted");
+	git("notes", "--ref=ticket", "add", "-m", "61ba3e9d", first);
+	git("notes", "--ref=ticket", "add", "-m", "deadbeef\n61ba3e9d", shared);
+	git("notes", "--ref=ticket", "add", "-m", "61ba\nSee 61ba3e9d\n61ba3e9d0", unrelated);
+	git("notes", "--ref=ticket", "add", "-m", "61ba3e9d", git("rev-parse", `${unnoted}:unnoted.txt`));
+	git("notes", "--ref=other", "add", "-m", "61ba3e9d", unnoted);
+	git("config", "core.notesRef", "refs/notes/other");
+
+	for (const id of ["61ba3e9d", "61ba"]) {
+		const diff = run("diff", id);
+		assert.equal(diff.status, 0, diff.stderr);
+		assert.deepEqual((diff.stdout.match(/^commit .+$/gm) ?? []).sort(), [`commit ${first}`, `commit ${shared}`].sort());
+		assert.match(diff.stdout, /^\+first$/m);
+		assert.match(diff.stdout, /^\+shared$/m);
+		assert.doesNotMatch(diff.stdout, /unrelated|unnoted|\x1b/);
+	}
+	const diff = run("diff", "dead");
+	assert.equal(diff.status, 0, diff.stderr);
+	assert.deepEqual(diff.stdout.match(/^commit .+$/gm), [`commit ${shared}`]);
+	assert.match(diff.stdout, /^\+shared$/m);
+});
+
+test("diff shows the first-parent patch of a noted merge outside the branch history", (t) => {
+	const { write, run, git, commit } = gitBoard(t);
+	write("1-todo", "61ba3e9d-example.md", "Example ticket");
+	const root = commit("main");
+	git("checkout", "--detach");
+	const topic = commit("topic");
+	git("checkout", "--detach", root);
+	git("merge", "--no-ff", "-m", "Merge topic", topic);
+	const merge = git("rev-parse", "HEAD");
+	git("notes", "--ref=ticket", "add", "-m", "61ba3e9d", merge);
+	git("checkout", "main");
+
+	const diff = run("diff", "61ba3e9d");
+	assert.equal(diff.status, 0, diff.stderr);
+	assert.deepEqual(diff.stdout.match(/^commit .+$/gm), [`commit ${merge}`]);
+	assert.match(diff.stdout, /^\+topic$/m);
+});
+
+test("diff reports no commits when the notes ref is absent or has no match", (t) => {
+	const { write, run, git, commit } = gitBoard(t);
+	write("1-todo", "61ba3e9d-example.md", "Example ticket");
+	const check = () => {
+		const diff = run("diff", "61ba");
+		assert.equal(diff.status, 0, diff.stderr);
+		assert.equal(diff.stdout, "No commits reference ticket 61ba3e9d.\n");
+		assert.equal(diff.stderr, "");
+	};
+	check();
+	git("notes", "--ref=ticket", "add", "-m", "deadbeef", commit("unrelated"));
+	check();
 });
