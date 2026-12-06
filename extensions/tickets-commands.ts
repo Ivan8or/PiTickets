@@ -4,7 +4,6 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
 const ticketsCli = fileURLToPath(new URL("../bin/tickets", import.meta.url));
-const statusKey = "tickets-commands";
 const summaryType = "tickets-commands.summary";
 const summaryTitle = "Ticket run summary";
 
@@ -109,7 +108,6 @@ async function runTickets(ctx: ExtensionCommandContext, tickets: Ticket[], index
 		},
 		withSession: async (replacement) => {
 			// Both the prompt and the next switch must use the new session's context.
-			replacement.ui.setStatus(statusKey, `working on ticket: ${ticket.label}`);
 			try {
 				await replacement.sendUserMessage(`complete ticket ${ticket.id}`);
 				await replacement.waitForIdle();
@@ -124,8 +122,6 @@ async function runTickets(ctx: ExtensionCommandContext, tickets: Ticket[], index
 			} catch (error) {
 				replacement.ui.notify(`Could not run ticket ${ticket.id}: ${error instanceof Error ? error.message : error}`, "error");
 				return;
-			} finally {
-				replacement.ui.setStatus(statusKey, undefined);
 			}
 			await runTickets(replacement, tickets, index + 1);
 		},

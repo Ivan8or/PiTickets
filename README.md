@@ -23,9 +23,9 @@ at a time. The last line counts the tickets hidden below the visible list.
 - **Enter** runs the numbered selection, or just the highlighted ticket if
   nothing is selected. **Esc** closes the picker without starting work.
 
-Each ticket gets a fresh session titled `id | description`, the user message
-`complete ticket <id>`, and a working indicator in the footer. A single ticket
-leaves its session open. A batch runs one ticket at a time, then opens a separate
-summary session without asking the model to write the report. If you abort a run
-or the turn does not finish normally, the queue stops in that ticket's session.
+Each ticket gets a fresh session titled `id | description` and the user message
+`complete ticket <id>`. A single ticket leaves its session open. A batch runs one
+ticket at a time, then opens a separate summary session without asking the model
+to write the report. If you abort a run or the turn does not finish normally,
+the queue stops in that ticket's session.
 The summary reports completed Pi runs; it does not verify or change board status.
