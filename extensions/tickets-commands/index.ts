@@ -441,8 +441,11 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 				if (startup?.dispatched) {
 					scope[startupTicketRunKey] = undefined;
 					if (ctx.mode !== "tui") return ctx.ui.notify("pi tickets requires interactive mode.", "error");
-					void runQueue(ctx, { pending: startup.tickets, useDefaultModel: true });
-					return;
+					if (startup.ids.length > 0) {
+						void runQueue(ctx, { pending: startup.tickets, useDefaultModel: true });
+						return;
+					}
+					// A bare `pi tickets` opens the picker instead of starting an empty run.
 				}
 				if (args.trim()) {
 					if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
@@ -482,8 +485,8 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 		register();
 		return;
 	}
-	if (ids.length === 0) return Promise.reject(new Error("Usage: pi tickets <id>..."));
-	return resolveTicketIds(process.cwd(), ids).then((tickets) => {
+	return (async () => {
+		const tickets = ids.length > 0 ? await resolveTicketIds(process.cwd(), ids) : [];
 		if (!process.stdin.isTTY || !process.stdout.isTTY) {
 			throw new Error("pi tickets requires an interactive terminal.");
 		}
@@ -495,5 +498,5 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 			dispatched: false,
 		};
 		register();
-	});
+	})();
 }

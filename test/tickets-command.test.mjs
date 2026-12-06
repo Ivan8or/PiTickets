@@ -287,7 +287,67 @@ test("persists each ticket run as a named, resumable session", async (t) => {
 test("parses the tickets startup command after Pi options", () => {
 	assert.deepEqual(parseTicketInvocation(["--model", "test/default", "tickets", a, b]), [a, b]);
 	assert.deepEqual(parseTicketInvocation(["--", "tickets", a]), [a]);
+	assert.deepEqual(parseTicketInvocation(["tickets"]), []);
 	assert.equal(parseTicketInvocation(["review", "tickets", a]), undefined);
+});
+
+test("bare pi tickets opens the todo picker instead of rejecting extension load", async (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-startup-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const todo = join(cwd, ".tickets", "1-todo");
+	mkdirSync(todo, { recursive: true });
+	writeFileSync(join(todo, `${a}-example.md`), "description: Startup picker test\n---\n");
+
+	const oldArgv = process.argv;
+	const oldStdin = Object.getOwnPropertyDescriptor(process, "stdin");
+	const oldStdout = Object.getOwnPropertyDescriptor(process, "stdout");
+	const seenKey = Symbol.for("pi-tickets.startup-invocation-seen");
+	const startupKey = Symbol.for("pi-tickets.startup-run");
+	const oldSeen = globalThis[seenKey];
+	const oldStartup = globalThis[startupKey];
+	const listeners = new Map();
+	const sends = [];
+	let command;
+	let pickerOpened = false;
+
+	try {
+		process.argv = ["node", "pi", "tickets"];
+		Object.defineProperty(process, "stdin", { configurable: true, value: { isTTY: true } });
+		Object.defineProperty(process, "stdout", { configurable: true, value: { isTTY: true } });
+		globalThis[seenKey] = undefined;
+		globalThis[startupKey] = undefined;
+
+		await ticketsCommands({
+			on: (event, callback) => listeners.set(event, callback),
+			registerEntryRenderer() {},
+			registerCommand: (_name, options) => { command = options.handler; },
+			sendUserMessage: (...args) => sends.push(args),
+			setModel: async () => true,
+		});
+		assert.deepEqual(listeners.get("input")({ text: "tickets" }), { action: "handled" });
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		assert.deepEqual(sends, [["/tickets", { expandPromptTemplates: true }]]);
+
+		await command("", {
+			mode: "tui",
+			cwd,
+			isIdle: () => true,
+			sessionManager: { getSessionId: () => "bare-startup-test" },
+			ui: {
+				notify() {},
+				custom: async () => { pickerOpened = true; return undefined; },
+			},
+		});
+		assert.equal(pickerOpened, true);
+	} finally {
+		process.argv = oldArgv;
+		Object.defineProperty(process, "stdin", oldStdin);
+		Object.defineProperty(process, "stdout", oldStdout);
+		if (oldSeen === undefined) delete globalThis[seenKey];
+		else globalThis[seenKey] = oldSeen;
+		if (oldStartup === undefined) delete globalThis[startupKey];
+		else globalThis[startupKey] = oldStartup;
+	}
 });
 
 test("uses the currently selected model for every ticket session", async (t) => {
