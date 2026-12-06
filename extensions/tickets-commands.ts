@@ -41,7 +41,8 @@ function pickTickets(ctx: ExtensionCommandContext, tickets: Ticket[]): Promise<T
 		let cursor = 0;
 		let offset = 0;
 		const selected: number[] = [];
-		const pageSize = () => Math.max(1, Math.min(tickets.length, tui.terminal.rows - 8));
+		// Leave room for the picker header, controls, hidden count, and Pi's own UI.
+		const pageSize = () => Math.max(1, Math.min(10, tickets.length, tui.terminal.rows - 9));
 
 		return {
 			capturesViewportInput: true,
@@ -50,15 +51,18 @@ function pickTickets(ctx: ExtensionCommandContext, tickets: Ticket[]): Promise<T
 				const limit = pageSize();
 				offset = Math.max(0, Math.min(offset, cursor, tickets.length - limit));
 				offset = Math.max(offset, cursor - limit + 1);
+				const end = offset + limit;
 				const lines = [
 					theme.fg("accent", `Todo tickets (${cursor + 1}/${tickets.length}) · ${selected.length} selected`),
 				];
-				for (let i = offset; i < offset + limit; i++) {
+				for (let i = offset; i < end; i++) {
 					const order = selected.indexOf(i) + 1;
 					const row = `${i === cursor ? "> " : "  "}[${order || " "}] ${tickets[i].label}`;
 					lines.push(i === cursor ? theme.fg("accent", row) : row);
 				}
 				lines.push(theme.fg("dim", "↑/↓ move · Space toggle · Enter run · Esc cancel"));
+				const hiddenBelow = tickets.length - end;
+				lines.push(theme.fg("dim", `${hiddenBelow} ticket${hiddenBelow === 1 ? "" : "s"} hidden below`));
 				return lines.map((line) => truncateToWidth(line, width));
 			},
 			handleInput(data) {

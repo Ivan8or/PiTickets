@@ -14,7 +14,8 @@ extension and the [tickets skill](skills/tickets/SKILL.md).
 
 Type `/tickets` to open the todo picker. It uses the same newest-first order as
 [`tickets list`](bin/tickets). The extension uses the CLI bundled with the package;
-there is no need to put `tickets` on `PATH`.
+there is no need to put `tickets` on `PATH`. The picker shows up to 10 tickets
+at a time. The last line counts the tickets hidden below the visible list.
 
 - **↑/↓** move the highlight; **Page Up/Down** scroll by a page.
 - **Space** toggles a ticket. Numbers show the run order and close up when you
