@@ -80,7 +80,7 @@ $events
 ```
 
 this structure has two main sections: the header, and the body.
-all text in the ticket should follow ASD-STE100 Simplified Technical English.
+all text in the ticket should follow ASD-STE100 Simplified Technical English and use active voice.
 
 ### Header
 the header is designed to be machine parseable, perfect for the `head` command followed by regex or other filtering to allow ai assistants to quickly search through many tickets for relevant context.
@@ -107,15 +107,19 @@ $details
 
 ```
 
-where $type is an enum and can be one of the following:
-- CREATE: the first event in any ticket. details is always 'ticket created.'
-- ALTER: some part of the ticket context / plan / criteria / header section was modified. details uses `diff` format to indicate the change
-- NOTE: something unexpected came up. very tersely explain the situation. use active voice
-- SUBTICKET: a subticket for this ticket was made. details is formatted as 'subticket created: $id | $description' where $id and $description are that of the subticket
+$type is an enum and can be one of 'CREATE', 'TICKET', 'BLOCKER', 'NOTE'.
+the following explains when and how event types should be added to the log:
+- CREATE
+  the first event in any ticket.
+  no $details
+- TICKET
+  another ticket was made that relates to this ticket
+  $details is always '[created|modified] ticket: $id | $description'
+  if modifying a ticket, include a second line in $details that very tersely explains what the modification was. 
+- BLOCKER
+  something prevents the ticket from reaching all its acceptance criteria right away and needs extra work or decisions to overcome
+  $details tersely explains the issue that came up
+- NOTE
+  the user asked for a correction to part of the implementation
+  $details tersely explains what the wants changed, and clarifies the old and new behavior
 
-the following events should be added to the log:
-- changed ticket requirements (ALTER)
-- a subticket was created (SUBTICKET)
-- discovered blockers while working on the ticket that prevent reaching the acceptance criteria (NOTE)
-- discovered differences between the planned implementation steps and what was actually done (NOTE)
-- the user makes a correction to some part of a code ticket's implementation (NOTE)
