@@ -1,7 +1,6 @@
 description: Implement the tickets command to initialize, list, and search boards.
-tags: feature, tickets
-parent:
-date: 2026-12-04
+type: feature
+parent: n/a
 ---
 # Context
 The tickets skill defines the board layout. The command is an empty script.

@@ -1,7 +1,6 @@
 description: List the most recently modified tickets first in each status.
-tags: feature, tickets
-parent:
-date: 2026-12-04
+type: feature
+parent: n/a
 ---
 # Context
 The list command shows tickets in file name order. Show recently changed
