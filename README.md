@@ -2,13 +2,19 @@
 
 ## Run tickets from Pi
 
-Start Pi (tested with 1.8.0) from this checkout and trust the project if prompted.
-Pi loads [tickets-commands](.pi/extensions/tickets-commands.ts) automatically.
-To use it from another checkout, start Pi there with
-`pi -e /path/to/PiTickets/.pi/extensions/tickets-commands.ts`.
+Install this Pi package from its checkout (tested with Pi 1.8.0):
+
+```sh
+pi install .
+```
+
+Start Pi in a project with a `.tickets` board, or run `/reload` in an existing
+session. The package provides the [tickets-commands](extensions/tickets-commands.ts)
+extension and the [tickets skill](skills/tickets/SKILL.md).
 
 Type `/tickets` to open the todo picker. It uses the same newest-first order as
-[`tickets list`](bin/tickets).
+[`tickets list`](bin/tickets). The extension uses the CLI bundled with the package;
+there is no need to put `tickets` on `PATH`.
 
 - **↑/↓** move the highlight; **Page Up/Down** scroll by a page.
 - **Space** toggles a ticket. Numbers show the run order and close up when you

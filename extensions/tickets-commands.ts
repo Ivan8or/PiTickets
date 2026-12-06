@@ -3,8 +3,7 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
-const ticketsCli = fileURLToPath(new URL("../../bin/tickets", import.meta.url));
-const ticketsSkill = fileURLToPath(new URL("../../skills/tickets/SKILL.md", import.meta.url));
+const ticketsCli = fileURLToPath(new URL("../bin/tickets", import.meta.url));
 const statusKey = "tickets-commands";
 const summaryType = "tickets-commands.summary";
 const summaryTitle = "Ticket run summary";
@@ -131,7 +130,6 @@ async function runTickets(ctx: ExtensionCommandContext, tickets: Ticket[], index
 }
 
 export default function ticketsCommands(pi: ExtensionAPI) {
-	pi.on("resources_discover", () => ({ skillPaths: [ticketsSkill] }));
 	pi.registerEntryRenderer<string>(summaryType, (entry, _options, theme) =>
 		new Text(`${theme.fg("accent", summaryTitle)}\n${entry.data ?? ""}`, 1, 0),
 	);

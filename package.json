@@ -1,0 +1,14 @@
+{
+  "name": "pi-tickets",
+  "version": "0.1.0",
+  "private": true,
+  "keywords": ["pi-package"],
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "pi": {
+    "extensions": ["./extensions/tickets-commands.ts"],
+    "skills": ["./skills/tickets/SKILL.md"]
+  }
+}
