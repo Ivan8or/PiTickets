@@ -47,3 +47,7 @@ The summary reports completed Pi runs; it does not verify or change board status
 Run [`bin/tickets`](bin/tickets) with `init`, `list`, `show`, or `help`. The CLI
 works without Pi or the extension. The two interfaces share only the on-disk
 `.tickets` board format.
+
+`tickets show <id>` accepts a full ticket ID or a prefix that matches exactly
+one ticket across all statuses. If more than one ticket matches, it prints
+`ambiguous ticket '<prefix>'` and exits with status 1.

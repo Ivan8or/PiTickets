@@ -10,7 +10,7 @@ usage() {
         '                Use modification time if ls lacks creation-time sorting.' \
         '                Show up to 10 tickets per status unless --all is given.' \
         '                Optionally filter descriptions by a case-insensitive extended regex.' \
-        '  show <id>     Print a ticket by its 8-digit hexadecimal ID.' \
+        '  show <id>     Print a ticket by its 8-digit hexadecimal ID or unique prefix.' \
         '  help          Show this help (default).' '' \
         'Ticket filenames must use <id>-<name>.md.'
 }
@@ -49,11 +49,10 @@ ticket_description() {
     ' "$1"
 }
 
-is_ticket_id() {
+is_ticket_id_prefix() {
     case $1 in
-        *[!0123456789abcdefABCDEF]*) return 1 ;;
-        ????????) return 0 ;;
-        *) return 1 ;;
+        ''|?????????*|*[!0123456789abcdefABCDEF]*) return 1 ;;
+        *) return 0 ;;
     esac
 }
 
@@ -63,7 +62,7 @@ ticket_id() {
         ????????-?*.md) id=${filename%%-*} ;;
         *) return 1 ;;
     esac
-    is_ticket_id "$id" && printf '%s\n' "$id"
+    [ "${#id}" -eq 8 ] && is_ticket_id_prefix "$id" && printf '%s\n' "$id"
 }
 
 tickets_by_creation_time() (
@@ -137,14 +136,15 @@ list_board() {
 }
 
 show_ticket() {
-    is_ticket_id "$1" || usage_error
+    is_ticket_id_prefix "$1" || usage_error
 
     match=
     for status_dir in $status_dirs; do
-        for ticket in "$board/$status_dir/$1-"?*.md; do
+        for ticket in "$board/$status_dir/$1"*.md; do
             [ -f "$ticket" ] || continue
+            ticket_id "$ticket" >/dev/null || continue
             if [ -n "$match" ]; then
-                printf 'fatal: multiple tickets have ID: %s\n' "$1" >&2
+                printf "ambiguous ticket '%s'\n" "$1" >&2
                 return 1
             fi
             match=$ticket
