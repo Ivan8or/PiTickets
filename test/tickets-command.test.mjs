@@ -1,15 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { findPackageJSON } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { getKeybindings } from "@earendil-works/pi-tui";
-import ticketsCommands from "../extensions/tickets-commands.ts";
+
+// Load the extension from an installation that has no bundled CLI.
+const installation = mkdtempSync(join(tmpdir(), "pi-tickets-extension-"));
+after(() => rmSync(installation, { recursive: true, force: true }));
+cpSync(new URL("../extensions/", import.meta.url), join(installation, "extensions"), { recursive: true });
+const dependencies = join(installation, "node_modules", "@earendil-works");
+mkdirSync(dependencies, { recursive: true });
+const tuiPackage = findPackageJSON("@earendil-works/pi-tui", import.meta.url);
+symlinkSync(dirname(tuiPackage), join(dependencies, "pi-tui"), "junction");
+const { default: ticketsCommands } = await import(pathToFileURL(join(installation, "extensions", "tickets-commands.ts")));
 
 const [a, b, c, d] = ["00000001", "00000002", "00000003", "00000004"];
 const label = (id) => `${id} | Test ticket ${id}`;
-const keys = { down: "\x1b[B", home: "\x1b[H", space: " ", enter: "\r", escape: "\x1b" };
+const keys = { down: "\x1b[B", home: "\x1b[H", end: "\x1b[F", space: " ", enter: "\r", escape: "\x1b" };
 let nextSessionId = 0;
 
 function harness(t, ids = [a, b, c, d]) {
@@ -105,6 +116,7 @@ function harness(t, ids = [a, b, c, d]) {
 					return row ? [{ id: row[2], order: Number(row[1]) }] : [];
 				});
 				return {
+					press,
 					ids: () => rows().map(({ id }) => id),
 					selected: () => rows().filter(({ order }) => order).sort((x, y) => x.order - y.order).map(({ id }) => id),
 					toggle(id) {
@@ -129,10 +141,16 @@ function harness(t, ids = [a, b, c, d]) {
 	return { origin: openSession(), sessions, prompts, notifications, summaries, addTicket, moveTicket, current: () => current };
 }
 
-test("runs a ticket using the ID from an ID-first filename on disk", async (t) => {
+test("runs a ticket from its parent board using the filename ID and header description", async (t) => {
 	const app = harness(t, []);
 	const id = "Ab12cD34";
-	app.addTicket(id, "rename-example-to-deadbeef", "Rename the example");
+	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
+	writeFileSync(join(todo, `${id}-rename-example-to-deadbeef.md`),
+		"type: chore\r\ndescription:\tRename \x1b[31mthe example\x1b[0m\r\n---\r\ndescription: Not the header\r\n");
+	writeFileSync(join(todo, "notes-deadbeef.md"), "description: Invalid filename\n---\n");
+	mkdirSync(join(todo, "deadbeef-not-a-file.md"));
+	app.origin.ctx.cwd = join(app.origin.ctx.cwd, "src", "nested");
+	mkdirSync(app.origin.ctx.cwd, { recursive: true });
 
 	const picker = await app.origin.pick();
 	assert.deepEqual(picker.ids(), [id]);
@@ -142,6 +160,22 @@ test("runs a ticket using the ID from an ID-first filename on disk", async (t) =
 	assert.deepEqual(app.prompts, [`complete ticket ${id}`]);
 	await first.finish();
 	await first.runFinished;
+});
+
+test("shows all todo tickets in newest-first order across picker pages", async (t) => {
+	const ids = Array.from({ length: 11 }, (_, index) => String(index + 1).padStart(8, "0"));
+	const app = harness(t, ids);
+	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
+	const ordered = ids.map((id) => {
+		const { birthtimeMs, mtimeMs } = statSync(join(todo, `${id}-example.md`));
+		return { id, time: birthtimeMs || mtimeMs };
+	}).sort((x, y) => y.time - x.time || x.id.localeCompare(y.id)).map(({ id }) => id);
+
+	const picker = await app.origin.pick();
+	assert.deepEqual(picker.ids(), ordered.slice(0, 10));
+	picker.press("end");
+	assert.deepEqual(picker.ids(), ordered.slice(-10));
+	await picker.close("escape");
 });
 
 test("edits a foreign turn's pending selection and waits for the picker to close", async (t) => {
@@ -270,7 +304,7 @@ test("reopening the picker removes completed tickets from the saved queue even o
 	await origin.finish({ aborted: true });
 });
 
-test("the picker checks done tickets beyond the CLI display limit", async (t) => {
+test("the picker checks all done tickets, including boards with more than ten", async (t) => {
 	const app = harness(t, []);
 	for (let n = 1; n <= 11; n++) {
 		const id = String(n).padStart(8, "0");

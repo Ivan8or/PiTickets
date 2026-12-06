@@ -1,11 +1,10 @@
-import { execFile } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import { promisify, stripVTControlCharacters } from "node:util";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
-const ticketsCli = fileURLToPath(new URL("../bin/tickets", import.meta.url));
-const execFileAsync = promisify(execFile);
+const ticketFilename = /^([\da-fA-F]{8})-[^\r\n]+\.md$/;
 const summaryType = "tickets-commands.summary";
 const summaryTitle = "Ticket run summary";
 
@@ -29,34 +28,76 @@ const liveQueuesKey = Symbol.for("pi-tickets.live-queues");
 const scope = globalThis as typeof globalThis & { [liveQueuesKey]?: Map<string, TicketQueue> };
 const liveQueues = scope[liveQueuesKey] ??= new Map<string, TicketQueue>();
 
-async function listTickets(cwd: string): Promise<{ todo: Ticket[]; done: Set<string> }> {
-	// The runner survives session replacement, which invalidates the old pi.exec.
-	// The picker and queue need the full board, not the capped display.
-	const { stdout } = await execFileAsync(ticketsCli, ["list", "--all"], {
-		cwd,
-		timeout: 10_000,
-		maxBuffer: 256 * 1024 * 1024,
-	});
-	const lines = stdout.split(/\r?\n/);
-	return {
-		todo: readTicketSection(lines, "todo"),
-		done: new Set(readTicketSection(lines, "done").map(({ id }) => id)),
-	};
+function isMissingPath(error: unknown): boolean {
+	return error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
 }
 
-function readTicketSection(lines: string[], status: "todo" | "done"): Ticket[] {
-	const start = lines.indexOf(`${status}:`);
-	if (start === -1) throw new Error(`tickets list did not return a ${status} section`);
-	const tickets: Ticket[] = [];
-	for (const line of lines.slice(start + 1)) {
-		if (!line.startsWith("  ")) break;
-		const match = /^  ([\da-f]{8}) \| (.*)$/i.exec(line);
-		if (!match) continue;
-		const id = match[1];
-		const description = stripVTControlCharacters(match[2]).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-		tickets.push({ id, label: `${id} | ${description}` });
+async function statIfPresent(path: string) {
+	try {
+		return await stat(path);
+	} catch (error) {
+		if (!isMissingPath(error)) throw error;
 	}
-	return tickets;
+}
+
+async function findBoard(cwd: string): Promise<string> {
+	let dir = await realpath(cwd);
+	while (true) {
+		const board = join(dir, ".tickets");
+		if ((await statIfPresent(board))?.isDirectory()) return board;
+		const parent = dirname(dir);
+		if (parent === dir) throw new Error("No .tickets board found in this directory or its parents.");
+		dir = parent;
+	}
+}
+
+async function* ticketFiles(board: string, status: "1-todo" | "3-done") {
+	const dir = join(board, status);
+	let filenames: string[];
+	try {
+		filenames = await readdir(dir);
+	} catch (error) {
+		if (isMissingPath(error)) return;
+		throw error;
+	}
+	for (const filename of filenames) {
+		const match = ticketFilename.exec(filename);
+		if (!match) continue;
+		const path = join(dir, filename);
+		const info = await statIfPresent(path);
+		if (info?.isFile()) yield { id: match[1], filename, path, created: info.birthtimeMs || info.mtimeMs };
+	}
+}
+
+function readDescription(content: string): string {
+	for (const line of content.split(/\r?\n/)) {
+		if (/^---\s*$/.test(line)) break;
+		if (line.startsWith("description:")) {
+			const description = line.replace(/^description:[ \t]*/, "");
+			return stripVTControlCharacters(description).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+		}
+	}
+	return "";
+}
+
+async function readTodo(board: string): Promise<Ticket[]> {
+	const todo: (Ticket & { filename: string; created: number })[] = [];
+	for await (const { id, path, filename, created } of ticketFiles(board, "1-todo")) {
+		try {
+			const description = readDescription(await readFile(path, "utf8"));
+			todo.push({ id, label: `${id} | ${description}`, filename, created });
+		} catch (error) {
+			// A ticket can move between statuses while the board is being read.
+			if (!isMissingPath(error)) throw error;
+		}
+	}
+	return todo.sort((a, b) => b.created - a.created || a.filename.localeCompare(b.filename));
+}
+
+async function readDone(board: string): Promise<Set<string>> {
+	const done = new Set<string>();
+	for await (const { id } of ticketFiles(board, "3-done")) done.add(id);
+	return done;
 }
 
 function pruneCompleted(queue: TicketQueue, done: ReadonlySet<string>): void {
@@ -123,15 +164,16 @@ function pickTickets(
 }
 
 async function editQueue(ctx: ExtensionCommandContext, queue: TicketQueue, editing: boolean): Promise<void> {
-	let board: Awaited<ReturnType<typeof listTickets>>;
+	let todo: Ticket[];
+	let done: Set<string>;
 	try {
-		board = await listTickets(ctx.cwd);
+		const board = await findBoard(ctx.cwd);
+		[todo, done] = await Promise.all([readTodo(board), readDone(board)]);
 	} catch (error) {
 		if (!queue.closed) ctx.ui.notify(`Could not load todo tickets: ${error instanceof Error ? error.message : error}`, "error");
 		return;
 	}
 	if (queue.closed) return;
-	const { todo, done } = board;
 	pruneCompleted(queue, done);
 
 	// Show queued tickets first in run order, then the unselected todo rows.
@@ -161,7 +203,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 
 			queue.advancing = true;
 			if (queue.pending.length) {
-				const { done } = await listTickets(ctx.cwd);
+				const done = await readDone(await findBoard(ctx.cwd));
 				if (queue.closed || queue.interrupted) return;
 				pruneCompleted(queue, done);
 			}

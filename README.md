@@ -13,10 +13,11 @@ session. The package provides the [tickets-commands](extensions/tickets-commands
 extension and the [tickets skill](skills/tickets/SKILL.md).
 
 Type `/tickets` to open the todo picker, even while Pi is responding. Queued
-items appear first in run order, followed by other todo tickets in the same
-newest-first order as [`tickets list`](bin/tickets). The extension uses the CLI
-bundled with the package; there is no need to put `tickets` on `PATH`. The picker
-shows up to 10 tickets at a time. The last line shows how many are hidden below.
+items appear first in run order, followed by other todo tickets in newest-first
+order by file creation time (or modification time if unavailable). The extension
+reads the nearest `.tickets` board in the current directory or its parents. It
+does not run the CLI. The picker shows up to 10 tickets at a time. The last line
+shows how many are hidden below.
 
 - **↑/↓** move the highlight; **Page Up/Down** scroll by a page.
 - **Space** toggles a ticket. Numbers show the run order and close up when you
@@ -40,3 +41,9 @@ ticket at a time, then opens a separate summary session without asking the model
 to write the report. If you abort a run or the turn does not finish normally,
 the queue stops in that ticket's session.
 The summary reports completed Pi runs; it does not verify or change board status.
+
+## Use the standalone CLI
+
+Run [`bin/tickets`](bin/tickets) with `init`, `list`, `show`, or `help`. The CLI
+works without Pi or the extension. The two interfaces share only the on-disk
+`.tickets` board format.
