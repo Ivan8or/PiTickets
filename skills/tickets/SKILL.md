@@ -106,7 +106,7 @@ $details
 
 ```
 
-$type is an enum and can be one of 'CREATE', 'TICKET', 'BLOCKER', 'CORRECT'.
+$type is an enum and can be one of 'CREATE', 'TICKET', 'BLOCKER', 'CORRECT', 'NOTE'.
 the following explains when and how event types should be added to the log:
 - CREATE
   the first event in any ticket.
@@ -121,4 +121,7 @@ the following explains when and how event types should be added to the log:
 - CORRECT
   the user asked for a correction to the work the assistant made during completion of the ticket
   $details tersely explains what the desired change is, then on separate lines specifies old and new behavior as old: ... and new: ... 
+- NOTE
+  any extra information that comes up and is deemed very important to add to the ticket during the process of completing it
+  keep $details extremely terse
 
