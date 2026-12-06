@@ -46,14 +46,25 @@ ticket_description() {
     ' "$1"
 }
 
-# Use this formatter by default for ticket lists on stdout.
-# Arguments: ticket path and header description.
-print_ticket_row() (
+is_ticket_id() {
+    case $1 in
+        *[!0123456789abcdefABCDEF]*) return 1 ;;
+        ????????) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+ticket_id() {
     filename=${1##*/}
-    id=${filename%.md}
-    id=${id##*-}
-    printf '  %s | %s\n' "$id" "$2"
-)
+    stem=${filename%.md}
+    case $stem in
+        # Keep reading boards that use the old priority prefix.
+        [1-5]-?*-????????) id=${stem##*-} ;;
+        ????????-?*) id=${stem%%-*} ;;
+        *) return 1 ;;
+    esac
+    is_ticket_id "$id" && printf '%s\n' "$id"
+}
 
 tickets_by_creation_time() (
     set --
@@ -80,6 +91,7 @@ list_status() (
     printed=false
     while IFS= read -r ticket; do
         [ -n "$ticket" ] || continue
+        id=$(ticket_id "$ticket") || continue
         description=$(ticket_description "$ticket") || return 1
         if [ "$#" -eq 1 ]; then
             printf '%s\n' "$description" | grep -Eiq -e "$1" || {
@@ -88,7 +100,7 @@ list_status() (
                 continue
             }
         fi
-        print_ticket_row "$ticket" "$description" || return 1
+        printf '  %s | %s\n' "$id" "$description" || return 1
         printed=true
     done <<EOF
 $tickets
@@ -109,16 +121,14 @@ list_board() {
 }
 
 show_ticket() {
-    case $1 in
-        *[!0123456789abcdefABCDEF]*) usage_error ;;
-        ????????) ;;
-        *) usage_error ;;
-    esac
+    is_ticket_id "$1" || usage_error
 
     match=
     for status_dir in $status_dirs; do
-        for ticket in "$board/$status_dir"/*-"$1".md; do
+        for ticket in "$board/$status_dir/$1-"*.md \
+                      "$board/$status_dir/"[1-5]-*-"$1".md; do
             [ -f "$ticket" ] || continue
+            [ "$(ticket_id "$ticket")" = "$1" ] || continue
             if [ -n "$match" ]; then
                 printf 'fatal: multiple tickets have ID: %s\n' "$1" >&2
                 return 1

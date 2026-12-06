@@ -35,7 +35,8 @@ async function listTodo(pi: ExtensionAPI, cwd: string): Promise<Ticket[]> {
 		);
 	}
 
-	// Preserve the CLI's row format and sort order; skip all other statuses.
+	// The CLI resolves filenames to `id | description` rows. Keep its IDs and
+	// sort order, and skip other statuses.
 	const lines = stdout.split(/\r?\n/);
 	const start = lines.indexOf("todo:");
 	if (start === -1) throw new Error("tickets list did not return a todo section");
@@ -44,8 +45,9 @@ async function listTodo(pi: ExtensionAPI, cwd: string): Promise<Ticket[]> {
 		if (!line.startsWith("  ")) break;
 		const match = /^  ([\da-f]{8}) \| (.*)$/i.exec(line);
 		if (!match) continue;
+		const id = match[1];
 		const description = stripVTControlCharacters(match[2]).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
-		tickets.push({ id: match[1], label: `${match[1]} | ${description}` });
+		tickets.push({ id, label: `${id} | ${description}` });
 	}
 	return tickets;
 }

@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { getKeybindings } from "@earendil-works/pi-tui";
@@ -9,7 +13,10 @@ const label = (id) => `${id} | Test ticket ${id}`;
 const keys = { down: "\x1b[B", home: "\x1b[H", space: " ", enter: "\r", escape: "\x1b" };
 let nextSessionId = 0;
 
-function harness() {
+function harness({
+	cwd = process.cwd(),
+	exec = async () => ({ code: 0, stdout: ["todo:", ...[a, b, c, d].map((id) => `  ${label(id)}`), ""].join("\n") }),
+} = {}) {
 	const sessions = [];
 	const prompts = [];
 	const notifications = [];
@@ -23,7 +30,7 @@ function harness() {
 		let closed = false;
 		const ctx = {
 			mode: "tui",
-			cwd: process.cwd(),
+			cwd,
 			isIdle: () => !turn,
 			waitForIdle: async () => { await turn?.promise; },
 			sessionManager: {
@@ -60,7 +67,7 @@ function harness() {
 			on: (event, callback) => hooks.set(event, callback),
 			registerEntryRenderer() {},
 			registerCommand: (_name, { handler }) => { command = handler; },
-			exec: async () => ({ code: 0, stdout: ["todo:", ...[a, b, c, d].map((id) => `  ${label(id)}`), ""].join("\n") }),
+			exec,
 		});
 		current = {
 			ctx,
@@ -80,7 +87,7 @@ function harness() {
 				assert.ok(component, "Expected /tickets to open a picker");
 				const press = (key) => component.handleInput(keys[key]);
 				const rows = () => component.render(80).flatMap((line) => {
-					const row = /^[> ] \[([\d ]+)\] ([\da-f]{8}) \|/.exec(line);
+					const row = /^[> ] \[([\d ]+)\] ([\da-f]{8}) \|/i.exec(line);
 					return row ? [{ id: row[2], order: Number(row[1]) }] : [];
 				});
 				return {
@@ -107,6 +114,29 @@ function harness() {
 
 	return { origin: openSession(), sessions, prompts, notifications, summaries, current: () => current };
 }
+
+test("runs a ticket using the ID from an ID-first filename on disk", async (t) => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const todo = join(cwd, ".tickets", "1-todo");
+	mkdirSync(todo, { recursive: true });
+	const id = "Ab12cD34";
+	writeFileSync(join(todo, `${id}-rename-example-to-deadbeef.md`), "description: Rename the example\n---\n");
+	const app = harness({
+		cwd,
+		async exec(file, args, options) {
+			const { status, stdout, stderr } = spawnSync(file, args, { ...options, encoding: "utf8" });
+			return { code: status, stdout, stderr };
+		},
+	});
+
+	const picker = await app.origin.pick();
+	assert.deepEqual(picker.ids(), [id]);
+	await picker.close();
+	assert.equal(app.current().title, `${id} | Rename the example`);
+	assert.deepEqual(app.prompts, [`complete ticket ${id}`]);
+	await app.current().finish();
+});
 
 test("edits a foreign turn's pending selection and waits for the picker to close", async () => {
 	const app = harness();
