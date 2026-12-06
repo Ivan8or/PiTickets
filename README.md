@@ -23,7 +23,10 @@ shows up to 10 tickets at a time. The last line shows how many are hidden below.
   remove a ticket from the selection.
 - **Enter** saves the numbered selection. When starting a new queue, it uses
   the highlighted ticket if nothing is selected. When editing an existing
-  queue, deselect everything to clear it. **Esc** leaves the queue unchanged.
+  queue, deselect everything to clear it. **Esc** discards selection changes.
+
+Tickets marked done are removed from the queue when you open the picker or
+before the runner starts the next ticket.
 
 If Pi is responding, the queue waits without interrupting it. Run `/tickets`
 again to add or remove tickets before work starts. During a ticket run,

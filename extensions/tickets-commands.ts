@@ -1,9 +1,11 @@
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { stripVTControlCharacters } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
 const ticketsCli = fileURLToPath(new URL("../bin/tickets", import.meta.url));
+const execFileAsync = promisify(execFile);
 const summaryType = "tickets-commands.summary";
 const summaryTitle = "Ticket run summary";
 
@@ -27,19 +29,23 @@ const liveQueuesKey = Symbol.for("pi-tickets.live-queues");
 const scope = globalThis as typeof globalThis & { [liveQueuesKey]?: Map<string, TicketQueue> };
 const liveQueues = scope[liveQueuesKey] ??= new Map<string, TicketQueue>();
 
-async function listTodo(pi: ExtensionAPI, cwd: string): Promise<Ticket[]> {
-	const { stdout, stderr, code, killed } = await pi.exec(ticketsCli, ["list"], { cwd, timeout: 10_000 });
-	if (code !== 0 || killed) {
-		throw new Error(
-			stderr.trim() || (killed ? "tickets list timed out or was stopped" : `tickets list exited with code ${code}`),
-		);
-	}
-
-	// The CLI resolves filenames to `id | description` rows. Keep its IDs and
-	// sort order, and skip other statuses.
+async function listTickets(cwd: string): Promise<{ todo: Ticket[]; done: Set<string> }> {
+	// The runner survives session replacement, which invalidates the old pi.exec.
+	const { stdout } = await execFileAsync(ticketsCli, ["list"], {
+		cwd,
+		timeout: 10_000,
+		maxBuffer: 256 * 1024 * 1024,
+	});
 	const lines = stdout.split(/\r?\n/);
-	const start = lines.indexOf("todo:");
-	if (start === -1) throw new Error("tickets list did not return a todo section");
+	return {
+		todo: readTicketSection(lines, "todo"),
+		done: new Set(readTicketSection(lines, "done").map(({ id }) => id)),
+	};
+}
+
+function readTicketSection(lines: string[], status: "todo" | "done"): Ticket[] {
+	const start = lines.indexOf(`${status}:`);
+	if (start === -1) throw new Error(`tickets list did not return a ${status} section`);
 	const tickets: Ticket[] = [];
 	for (const line of lines.slice(start + 1)) {
 		if (!line.startsWith("  ")) break;
@@ -50,6 +56,10 @@ async function listTodo(pi: ExtensionAPI, cwd: string): Promise<Ticket[]> {
 		tickets.push({ id, label: `${id} | ${description}` });
 	}
 	return tickets;
+}
+
+function pruneCompleted(queue: TicketQueue, done: ReadonlySet<string>): void {
+	queue.pending = queue.pending.filter(({ id }) => !done.has(id));
 }
 
 function pickTickets(
@@ -111,18 +121,20 @@ function pickTickets(
 	}, { blocked: { kind: "question", message: editing ? "Edit ticket queue" : "Select todo tickets" } });
 }
 
-async function editQueue(pi: ExtensionAPI, ctx: ExtensionCommandContext, queue: TicketQueue, editing: boolean): Promise<void> {
-	let todo: Ticket[];
+async function editQueue(ctx: ExtensionCommandContext, queue: TicketQueue, editing: boolean): Promise<void> {
+	let board: Awaited<ReturnType<typeof listTickets>>;
 	try {
-		todo = await listTodo(pi, ctx.cwd);
+		board = await listTickets(ctx.cwd);
 	} catch (error) {
 		if (!queue.closed) ctx.ui.notify(`Could not load todo tickets: ${error instanceof Error ? error.message : error}`, "error");
 		return;
 	}
 	if (queue.closed) return;
+	const { todo, done } = board;
+	pruneCompleted(queue, done);
 
 	// Show queued tickets first in run order, then the unselected todo rows.
-	const available = new Map(todo.map((ticket) => [ticket.id, ticket]));
+	const available = new Map(todo.filter(({ id }) => !done.has(id)).map((ticket) => [ticket.id, ticket]));
 	if (queue.current) available.delete(queue.current.id);
 	const queued = queue.pending.map((ticket) => {
 		const latest = available.get(ticket.id) ?? ticket;
@@ -137,14 +149,26 @@ async function editQueue(pi: ExtensionAPI, ctx: ExtensionCommandContext, queue: 
 
 async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, completed: Ticket[] = []): Promise<void> {
 	try {
-		while (!queue.closed) {
+		while (!queue.closed && !queue.interrupted) {
 			await ctx.waitForIdle();
-			if (queue.closed) return;
-			if (queue.picker) await queue.picker;
-			else if (ctx.isIdle()) break;
+			if (queue.closed || queue.interrupted) return;
+			if (queue.picker) {
+				await queue.picker;
+				continue;
+			}
+			if (!ctx.isIdle()) continue;
+
+			queue.advancing = true;
+			if (queue.pending.length) {
+				const { done } = await listTickets(ctx.cwd);
+				if (queue.closed || queue.interrupted) return;
+				pruneCompleted(queue, done);
+			}
+			// Another turn may have started while we checked the board.
+			if (ctx.isIdle()) break;
+			queue.advancing = false;
 		}
 		if (queue.closed || queue.interrupted) return;
-		queue.advancing = true;
 		const [ticket, ...pending] = queue.pending;
 		queue.pending = [];
 		if (!ticket) {
@@ -226,7 +250,7 @@ export default function ticketsCommands(pi: ExtensionAPI) {
 			if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
 			const queue = liveQueues.get(ctx.sessionManager.getSessionId()) ?? foreign;
 			if (queue.closed || queue.advancing || queue.picker) return;
-			queue.picker = editQueue(pi, ctx, queue, waiting || Boolean(queue.current));
+			queue.picker = editQueue(ctx, queue, waiting || Boolean(queue.current));
 			try {
 				await queue.picker;
 			} finally {

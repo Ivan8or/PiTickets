@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,19 +12,28 @@ const label = (id) => `${id} | Test ticket ${id}`;
 const keys = { down: "\x1b[B", home: "\x1b[H", space: " ", enter: "\r", escape: "\x1b" };
 let nextSessionId = 0;
 
-function harness({
-	cwd = process.cwd(),
-	exec = async () => ({ code: 0, stdout: ["todo:", ...[a, b, c, d].map((id) => `  ${label(id)}`), ""].join("\n") }),
-} = {}) {
+function harness(t, ids = [a, b, c, d]) {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const board = join(cwd, ".tickets");
+	for (const dir of ["1-todo", "2-active", "3-done"]) mkdirSync(join(board, dir), { recursive: true });
+	const path = (dir, id, name = "example") => join(board, dir, `${id}-${name}.md`);
+	const addTicket = (id, name = "example", description = `Test ticket ${id}`) => {
+		writeFileSync(path("1-todo", id, name), `description: ${description}\n---\n`);
+	};
+	const moveTicket = (id, from, to, newName) => renameSync(path(from, id), path(to, id, newName));
+	ids.forEach((id) => addTicket(id));
+
 	const sessions = [];
 	const prompts = [];
 	const notifications = [];
 	const summaries = [];
 	let current;
 
-	function openSession() {
+	function openSession(runFinished) {
 		const id = `test-session-${++nextSessionId}`;
 		const hooks = new Map();
+		const switched = Promise.withResolvers();
 		let command, pickerReady, turn, reply;
 		let closed = false;
 		const ctx = {
@@ -48,12 +56,16 @@ function harness({
 				assert.equal(turn, undefined, "Do not switch during a turn");
 				await hooks.get("session_shutdown")({}, ctx);
 				closed = true;
-				const session = openSession();
+				const finished = Promise.withResolvers();
+				const session = openSession(finished.promise);
 				await setup({
 					appendSessionInfo: (title) => { session.title = title; },
 					appendCustomEntry: (_type, summary) => summaries.push(summary),
 				});
-				await withSession?.(session.ctx);
+				const run = withSession?.(session.ctx);
+				switched.resolve(session);
+				await run;
+				finished.resolve();
 				return { cancelled: false };
 			},
 			sendUserMessage(prompt) {
@@ -67,10 +79,11 @@ function harness({
 			on: (event, callback) => hooks.set(event, callback),
 			registerEntryRenderer() {},
 			registerCommand: (_name, { handler }) => { command = handler; },
-			exec,
 		});
 		current = {
 			ctx,
+			switched: switched.promise,
+			runFinished,
 			async finish({ aborted = false, stopReason = "stop" } = {}) {
 				assert.ok(turn, "There must be a turn to finish");
 				reply = stopReason;
@@ -80,10 +93,11 @@ function harness({
 				settled.resolve();
 				await setImmediate();
 			},
-			async pick() {
+			async pick({ empty = false } = {}) {
 				pickerReady = Promise.withResolvers();
 				const handled = command("", ctx);
 				const component = await Promise.race([pickerReady.promise, handled]);
+				if (empty) return assert.equal(component, undefined, "Expected no picker");
 				assert.ok(component, "Expected /tickets to open a picker");
 				const press = (key) => component.handleInput(keys[key]);
 				const rows = () => component.render(80).flatMap((line) => {
@@ -112,34 +126,26 @@ function harness({
 		return current;
 	}
 
-	return { origin: openSession(), sessions, prompts, notifications, summaries, current: () => current };
+	return { origin: openSession(), sessions, prompts, notifications, summaries, addTicket, moveTicket, current: () => current };
 }
 
 test("runs a ticket using the ID from an ID-first filename on disk", async (t) => {
-	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-"));
-	t.after(() => rmSync(cwd, { recursive: true, force: true }));
-	const todo = join(cwd, ".tickets", "1-todo");
-	mkdirSync(todo, { recursive: true });
+	const app = harness(t, []);
 	const id = "Ab12cD34";
-	writeFileSync(join(todo, `${id}-rename-example-to-deadbeef.md`), "description: Rename the example\n---\n");
-	const app = harness({
-		cwd,
-		async exec(file, args, options) {
-			const { status, stdout, stderr } = spawnSync(file, args, { ...options, encoding: "utf8" });
-			return { code: status, stdout, stderr };
-		},
-	});
+	app.addTicket(id, "rename-example-to-deadbeef", "Rename the example");
 
 	const picker = await app.origin.pick();
 	assert.deepEqual(picker.ids(), [id]);
 	await picker.close();
-	assert.equal(app.current().title, `${id} | Rename the example`);
+	const first = await app.origin.switched;
+	assert.equal(first.title, `${id} | Rename the example`);
 	assert.deepEqual(app.prompts, [`complete ticket ${id}`]);
-	await app.current().finish();
+	await first.finish();
+	await first.runFinished;
 });
 
-test("edits a foreign turn's pending selection and waits for the picker to close", async () => {
-	const app = harness();
+test("edits a foreign turn's pending selection and waits for the picker to close", async (t) => {
+	const app = harness(t);
 	const { origin } = app;
 	void origin.ctx.sendUserMessage("Ordinary turn");
 	let picker = await origin.pick();
@@ -160,18 +166,22 @@ test("edits a foreign turn's pending selection and waits for the picker to close
 	assert.equal(app.sessions.length, 1);
 	await picker.close();
 
-	assert.equal(app.current().title, label(a));
-	await app.current().finish();
-	assert.equal(app.current().title, label(b));
-	await app.current().finish();
+	const first = await origin.switched;
+	assert.equal(first.title, label(a));
+	await first.finish();
+	const second = await first.switched;
+	assert.equal(second.title, label(b));
+	await second.finish();
+	await first.runFinished;
 	assert.deepEqual(app.prompts, ["Ordinary turn", `complete ticket ${a}`, `complete ticket ${b}`]);
 	assert.deepEqual(app.summaries, [`- ${label(a)} — completed\n- ${label(b)} — completed`]);
 });
 
-test("saving an empty pending queue does not run the highlighted ticket", async () => {
-	const app = harness();
+test("saving an empty pending queue does not run the highlighted ticket", async (t) => {
+	const app = harness(t);
 	void app.origin.ctx.sendUserMessage("Ordinary turn");
 	let picker = await app.origin.pick();
+	picker.toggle(a);
 	await picker.close();
 	picker = await app.origin.pick();
 	assert.deepEqual(picker.selected(), [a]);
@@ -184,16 +194,17 @@ test("saving an empty pending queue does not run the highlighted ticket", async 
 	assert.equal(app.sessions.length, 1);
 });
 
-test("edits a ticket session's remaining queue and excludes the current ticket", async () => {
-	const app = harness();
+test("edits a ticket session's remaining queue and excludes the current ticket", async (t) => {
+	const app = harness(t);
 	let picker = await app.origin.pick();
 	picker.toggle(a);
 	picker.toggle(b);
 	await picker.close();
 
-	const first = app.current();
+	const first = await app.origin.switched;
 	picker = await first.pick();
-	assert.deepEqual(picker.ids(), [b, c, d]);
+	assert.equal(picker.ids()[0], b);
+	assert.deepEqual(picker.ids().sort(), [b, c, d]);
 	assert.deepEqual(picker.selected(), [b]);
 	picker.toggle(b);
 	picker.toggle(d);
@@ -202,36 +213,120 @@ test("edits a ticket session's remaining queue and excludes the current ticket",
 	assert.equal(app.current(), first);
 	await picker.close();
 
-	const second = app.current();
+	const second = await first.switched;
 	assert.equal(second.title, label(d));
 	picker = await second.pick();
-	assert.deepEqual(picker.ids(), [c, a, b]);
+	assert.equal(picker.ids()[0], c);
+	assert.deepEqual(picker.ids().sort(), [a, b, c]);
 	assert.deepEqual(picker.selected(), [c]);
 	picker.toggle(c);
 	await picker.close();
 	await second.finish();
+	await first.runFinished;
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`, `complete ticket ${d}`]);
 	assert.deepEqual(app.summaries, [`- ${label(a)} — completed\n- ${label(d)} — completed`]);
 });
 
-test("adds another ticket during a single-ticket run", async () => {
-	const app = harness();
+test("adds another ticket during a single-ticket run", async (t) => {
+	const app = harness(t);
 	let picker = await app.origin.pick();
+	picker.toggle(a);
 	await picker.close();
-	const first = app.current();
+	const first = await app.origin.switched;
 	picker = await first.pick();
-	assert.deepEqual(picker.ids(), [b, c, d]);
+	assert.deepEqual(picker.ids().sort(), [b, c, d]);
 	assert.deepEqual(picker.selected(), []);
 	picker.toggle(b);
 	await picker.close();
 	await first.finish();
-	assert.equal(app.current().title, label(b));
-	await app.current().finish();
+	const second = await first.switched;
+	assert.equal(second.title, label(b));
+	await second.finish();
+	await first.runFinished;
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`, `complete ticket ${b}`]);
 });
 
-test("does not start queued work if the foreign turn is interrupted", async () => {
-	const app = harness();
+test("reopening the picker removes completed tickets from the saved queue even on cancel", async (t) => {
+	const app = harness(t);
+	const { origin } = app;
+	void origin.ctx.sendUserMessage("Ordinary turn");
+	let picker = await origin.pick();
+	for (const id of [c, b, a]) picker.toggle(id);
+	await picker.close();
+
+	app.moveTicket(b, "1-todo", "3-done");
+	app.moveTicket(c, "1-todo", "2-active");
+	picker = await origin.pick();
+	assert.deepEqual(picker.ids(), [c, a, d]);
+	assert.deepEqual(picker.selected(), [c, a]);
+	await picker.close("escape");
+
+	// Moving the ticket back makes it available again, not queued.
+	app.moveTicket(b, "3-done", "1-todo");
+	picker = await origin.pick();
+	assert.ok(picker.ids().includes(b));
+	assert.deepEqual(picker.selected(), [c, a]);
+	await picker.close("escape");
+	await origin.finish({ aborted: true });
+});
+
+test("reopening the picker clears the saved queue when no tickets remain", async (t) => {
+	const app = harness(t, [a]);
+	const { origin } = app;
+	void origin.ctx.sendUserMessage("Ordinary turn");
+	let picker = await origin.pick();
+	await picker.close();
+
+	app.moveTicket(a, "1-todo", "3-done");
+	await origin.pick({ empty: true });
+	assert.deepEqual(app.notifications, [["No todo tickets.", "info"]]);
+
+	app.moveTicket(a, "3-done", "1-todo");
+	picker = await origin.pick();
+	assert.deepEqual(picker.selected(), []);
+	await picker.close("escape");
+	await origin.finish();
+	assert.deepEqual(app.prompts, ["Ordinary turn"]);
+});
+
+test("the runner skips a ticket moved to done and keeps the remaining run order", async (t) => {
+	const app = harness(t);
+	const picker = await app.origin.pick();
+	for (const id of [a, b, d, c]) picker.toggle(id);
+	await picker.close();
+
+	const first = await app.origin.switched;
+	app.moveTicket(b, "1-todo", "3-done", "renamed-on-completion");
+	app.moveTicket(d, "1-todo", "2-active");
+	await first.finish();
+	const second = await first.switched;
+	assert.equal(second.title, label(d));
+	await second.finish();
+	const third = await second.switched;
+	assert.equal(third.title, label(c));
+	await third.finish();
+	await first.runFinished;
+	assert.deepEqual(app.prompts, [a, d, c].map((id) => `complete ticket ${id}`));
+	assert.deepEqual(app.summaries, [[a, d, c].map((id) => `- ${label(id)} — completed`).join("\n")]);
+});
+
+test("the runner starts no ticket when every remaining ticket is done", async (t) => {
+	const app = harness(t, [a, b]);
+	const picker = await app.origin.pick();
+	picker.toggle(a);
+	picker.toggle(b);
+	await picker.close();
+
+	const first = await app.origin.switched;
+	app.moveTicket(b, "1-todo", "3-done");
+	await first.finish();
+	await Promise.race([first.runFinished, first.switched]);
+	assert.equal(app.current(), first);
+	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
+});
+
+test("does not start queued work if the foreign turn is interrupted", async (t) => {
+	const app = harness(t);
 	void app.origin.ctx.sendUserMessage("Ordinary turn");
 	const picker = await app.origin.pick();
 	await picker.close();
@@ -240,13 +335,15 @@ test("does not start queued work if the foreign turn is interrupted", async () =
 });
 
 for (const outcome of [{ aborted: true }, { stopReason: "error" }]) {
-	test(`does not advance after an unsuccessful ticket turn (${JSON.stringify(outcome)})`, async () => {
-		const app = harness();
+	test(`does not advance after an unsuccessful ticket turn (${JSON.stringify(outcome)})`, async (t) => {
+		const app = harness(t);
 		const picker = await app.origin.pick();
 		picker.toggle(a);
 		picker.toggle(b);
 		await picker.close();
-		await app.current().finish(outcome);
+		const first = await app.origin.switched;
+		await first.finish(outcome);
+		await first.runFinished;
 		assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
 		assert.match(app.notifications[0]?.[0], /did not finish normally/);
 	});
