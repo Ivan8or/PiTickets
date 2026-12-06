@@ -22,10 +22,19 @@ interface TicketQueue {
 	closed?: boolean;
 }
 
+interface PendingModelSelection {
+	provider: string;
+	id: string;
+	error?: string;
+}
+
 // Pi reloads the extension when it switches sessions. Share only live ticket
-// queues so the replacement command handler can edit the runner's queue.
+// queues and the model selection being handed to a new ticket session.
 const liveQueuesKey = Symbol.for("pi-tickets.live-queues");
-const scope = globalThis as typeof globalThis & { [liveQueuesKey]?: Map<string, TicketQueue> };
+const scope = globalThis as typeof globalThis & {
+	[liveQueuesKey]?: Map<string, TicketQueue>;
+	__piTicketsPendingModel?: PendingModelSelection;
+};
 const liveQueues = scope[liveQueuesKey] ??= new Map<string, TicketQueue>();
 
 function isMissingPath(error: unknown): boolean {
@@ -227,37 +236,68 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 			return;
 		}
 
-		const result = await ctx.newSession({
-			setup: async (session) => {
-				session.appendSessionInfo(ticket.label);
-			},
-			withSession: async (replacement) => {
-				const id = replacement.sessionManager.getSessionId();
-				const next: TicketQueue = { current: ticket, pending };
-				liveQueues.set(id, next);
-				try {
-					await replacement.sendUserMessage(`complete ticket ${ticket.id}`);
-					await replacement.waitForIdle();
-					if (next.closed) return;
-					const reply = replacement.sessionManager.getBranch().findLast(
-						(entry) => entry.type === "message" && entry.message.role === "assistant",
-					);
-					if (next.interrupted || reply?.type !== "message" || reply.message.role !== "assistant" || reply.message.stopReason !== "stop") {
-						next.interrupted = true;
-						replacement.ui.notify(`Ticket ${ticket.id} did not finish normally. Stopping the ticket run.`, "warning");
-						return;
+		const selectedModel = ctx.model
+			? { provider: ctx.model.provider, id: ctx.model.id }
+			: undefined;
+		if (selectedModel) scope.__piTicketsPendingModel = selectedModel;
+		try {
+			const result = await ctx.newSession({
+				setup: async (session) => {
+					session.appendSessionInfo(ticket.label);
+				},
+				withSession: async (replacement) => {
+					const id = replacement.sessionManager.getSessionId();
+					const next: TicketQueue = { current: ticket, pending };
+					liveQueues.set(id, next);
+					try {
+						const currentModel = replacement.model;
+						if (
+							selectedModel &&
+							(selectedModel.error ||
+								currentModel?.provider !== selectedModel.provider ||
+								currentModel?.id !== selectedModel.id)
+						) {
+							replacement.ui.notify(
+								selectedModel.error ?? `Could not select ${selectedModel.provider}/${selectedModel.id} for ticket completion.`,
+								"error",
+							);
+							return;
+						}
+						await replacement.sendUserMessage(`complete ticket ${ticket.id}`);
+						await replacement.waitForIdle();
+						if (next.closed) return;
+						const reply = replacement.sessionManager.getBranch().findLast(
+							(entry) => entry.type === "message" && entry.message.role === "assistant",
+						);
+						if (
+							next.interrupted ||
+							reply?.type !== "message" ||
+							reply.message.role !== "assistant" ||
+							reply.message.stopReason !== "stop"
+						) {
+							next.interrupted = true;
+							replacement.ui.notify(`Ticket ${ticket.id} did not finish normally. Stopping the ticket run.`, "warning");
+							return;
+						}
+						completed.push(ticket);
+						await runQueue(replacement, next, completed);
+					} catch (error) {
+						if (!next.closed) {
+							replacement.ui.notify(
+								`Could not run ticket ${ticket.id}: ${error instanceof Error ? error.message : error}`,
+								"error",
+							);
+						}
+					} finally {
+						next.closed = true;
+						if (liveQueues.get(id) === next) liveQueues.delete(id);
 					}
-					completed.push(ticket);
-					await runQueue(replacement, next, completed);
-				} catch (error) {
-					if (!next.closed) replacement.ui.notify(`Could not run ticket ${ticket.id}: ${error instanceof Error ? error.message : error}`, "error");
-				} finally {
-					next.closed = true;
-					if (liveQueues.get(id) === next) liveQueues.delete(id);
-				}
-			},
-		});
-		if (result.cancelled) ctx.ui.notify(`Opening the session for ticket ${ticket.id} was cancelled.`, "warning");
+				},
+			});
+			if (result.cancelled) ctx.ui.notify(`Opening the session for ticket ${ticket.id} was cancelled.`, "warning");
+		} finally {
+			if (scope.__piTicketsPendingModel === selectedModel) scope.__piTicketsPendingModel = undefined;
+		}
 	} catch (error) {
 		if (!queue.closed) ctx.ui.notify(`Could not advance the ticket queue: ${error instanceof Error ? error.message : error}`, "error");
 	} finally {
@@ -275,6 +315,26 @@ export default function ticketsCommands(pi: ExtensionAPI) {
 		if (current) {
 			current.closed = true;
 			liveQueues.delete(id);
+		}
+	});
+	pi.on("session_start", async (event, ctx) => {
+		if (event.reason !== "new") return;
+		const pending = scope.__piTicketsPendingModel;
+		if (!pending) return;
+		scope.__piTicketsPendingModel = undefined;
+
+		const model = ctx.modelRegistry.find(pending.provider, pending.id);
+		if (!model) {
+			pending.error = `Model ${pending.provider}/${pending.id} is not available in the ticket session.`;
+			return;
+		}
+		try {
+			if (!(await pi.setModel(model))) {
+				pending.error = `Could not select ${pending.provider}/${pending.id} for ticket completion.`;
+			}
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : error;
+			pending.error = `Could not select ${pending.provider}/${pending.id}: ${detail}`;
 		}
 	});
 	pi.on("agent_settled", (event, ctx) => {

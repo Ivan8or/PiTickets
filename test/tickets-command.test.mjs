@@ -23,7 +23,10 @@ const label = (id) => `${id} | Test ticket ${id}`;
 const keys = { down: "\x1b[B", home: "\x1b[H", end: "\x1b[F", space: " ", enter: "\r", escape: "\x1b" };
 let nextSessionId = 0;
 
-function harness(t, ids = [a, b, c, d]) {
+function harness(t, ids = [a, b, c, d], options = {}) {
+	const defaultModel = options.defaultModel ?? { provider: "test", id: "default" };
+	const selectedModel = Object.hasOwn(options, "selectedModel") ? options.selectedModel : defaultModel;
+	const models = options.models ?? [defaultModel, selectedModel].filter(Boolean);
 	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	const board = join(cwd, ".tickets");
@@ -37,11 +40,13 @@ function harness(t, ids = [a, b, c, d]) {
 
 	const sessions = [];
 	const prompts = [];
+	const promptModels = [];
 	const notifications = [];
 	const summaries = [];
 	let current;
 
-	function openSession(runFinished) {
+	function openSession(runFinished, initialModel = defaultModel) {
+		let sessionModel = initialModel;
 		const id = `test-session-${++nextSessionId}`;
 		const hooks = new Map();
 		const switched = Promise.withResolvers();
@@ -50,6 +55,12 @@ function harness(t, ids = [a, b, c, d]) {
 		const ctx = {
 			mode: "tui",
 			cwd,
+			get model() { return sessionModel; },
+			modelRegistry: {
+				find(provider, modelId) {
+					return models.find((model) => model.provider === provider && model.id === modelId);
+				},
+			},
 			isIdle: () => !turn,
 			waitForIdle: async () => { await turn?.promise; },
 			sessionManager: {
@@ -68,7 +79,8 @@ function harness(t, ids = [a, b, c, d]) {
 				await hooks.get("session_shutdown")({}, ctx);
 				closed = true;
 				const finished = Promise.withResolvers();
-				const session = openSession(finished.promise);
+				const session = openSession(finished.promise, defaultModel);
+				await session.startNewSession();
 				await setup({
 					appendSessionInfo: (title) => { session.title = title; },
 					appendCustomEntry: (_type, summary) => summaries.push(summary),
@@ -82,6 +94,7 @@ function harness(t, ids = [a, b, c, d]) {
 			sendUserMessage(prompt) {
 				assert.equal(turn, undefined);
 				prompts.push(prompt);
+				promptModels.push(sessionModel);
 				turn = Promise.withResolvers();
 				return turn.promise;
 			},
@@ -90,9 +103,13 @@ function harness(t, ids = [a, b, c, d]) {
 			on: (event, callback) => hooks.set(event, callback),
 			registerEntryRenderer() {},
 			registerCommand: (_name, { handler }) => { command = handler; },
+			setModel: async (model) => { sessionModel = model; return true; },
 		});
 		current = {
 			ctx,
+			model: () => sessionModel,
+			selectModel: (model) => { sessionModel = model; },
+			startNewSession: async () => { await hooks.get("session_start")?.({ reason: "new" }, ctx); },
 			switched: switched.promise,
 			runFinished,
 			async finish({ aborted = false, stopReason = "stop" } = {}) {
@@ -138,7 +155,17 @@ function harness(t, ids = [a, b, c, d]) {
 		return current;
 	}
 
-	return { origin: openSession(), sessions, prompts, notifications, summaries, addTicket, moveTicket, current: () => current };
+	return {
+		origin: openSession(undefined, selectedModel),
+		sessions,
+		prompts,
+		promptModels,
+		notifications,
+		summaries,
+		addTicket,
+		moveTicket,
+		current: () => current,
+	};
 }
 
 test("runs a ticket from its parent board using the filename ID and header description", async (t) => {
@@ -160,6 +187,46 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	assert.deepEqual(app.prompts, [`complete ticket ${id}`]);
 	await first.finish();
 	await first.runFinished;
+});
+
+test("uses the currently selected model for every ticket session", async (t) => {
+	const defaultModel = { provider: "test", id: "default" };
+	const selectedModel = { provider: "test", id: "selected" };
+	const changedModel = { provider: "test", id: "changed" };
+	const app = harness(t, [a, b], {
+		defaultModel,
+		selectedModel,
+		models: [defaultModel, selectedModel, changedModel],
+	});
+	const picker = await app.origin.pick();
+	picker.toggle(a);
+	picker.toggle(b);
+	await picker.close();
+
+	const first = await app.origin.switched;
+	assert.deepEqual(first.model(), selectedModel);
+	first.selectModel(changedModel);
+	await first.finish();
+
+	const second = await first.switched;
+	assert.deepEqual(second.model(), changedModel);
+	await second.finish();
+	await first.runFinished;
+	assert.deepEqual(app.promptModels, [selectedModel, changedModel]);
+});
+
+test("uses the default model when no model is selected", async (t) => {
+	const defaultModel = { provider: "test", id: "default" };
+	const app = harness(t, [a], { defaultModel, selectedModel: undefined });
+	const picker = await app.origin.pick();
+	picker.toggle(a);
+	await picker.close();
+
+	const ticketSession = await app.origin.switched;
+	assert.deepEqual(ticketSession.model(), defaultModel);
+	await ticketSession.finish();
+	await ticketSession.runFinished;
+	assert.deepEqual(app.promptModels, [defaultModel]);
 });
 
 test("shows all todo tickets in newest-first order across picker pages", async (t) => {
