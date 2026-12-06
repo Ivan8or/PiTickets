@@ -64,7 +64,7 @@ a ticket file has the following structure:
 ```
 description: $description
 type: $type
-parent: $pid
+parent: $parent
 ---
 # Context
 $context
@@ -86,8 +86,11 @@ all text in the ticket should follow ASD-STE100 Simplified Technical English and
 the header is designed to be machine parseable, perfect for the `head` command followed by regex or other filtering to allow ai assistants to quickly search through many tickets for relevant context.
 
 $description is a single sentence that explains what the ticket aims to do. write it with `grep`pability in mind.
-$type is one of "feature", "bug", "chore", "research"
-$pid is the ticket id of the parent ticket to this ticket (if there is one; set to "n/a" if none)
+$type is one of "feature", "bug", "chore", "research", "epic"
+$parent is the ticket id of the parent ticket to this ticket (if there is one; set to "n/a" if none)
+
+any ticket type can be a parent ticket
+epic tickets are designed specifically to be the parent of multiple tickets
 
 ### Body
 the body contains the majority of information relating to the ticket.
