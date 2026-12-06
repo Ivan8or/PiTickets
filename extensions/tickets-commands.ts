@@ -31,7 +31,7 @@ const liveQueues = scope[liveQueuesKey] ??= new Map<string, TicketQueue>();
 
 async function listTickets(cwd: string): Promise<{ todo: Ticket[]; done: Set<string> }> {
 	// The runner survives session replacement, which invalidates the old pi.exec.
-	// Request all done IDs so the display limit does not affect queue pruning.
+	// The picker and queue need the full board, not the capped display.
 	const { stdout } = await execFileAsync(ticketsCli, ["list", "--all"], {
 		cwd,
 		timeout: 10_000,

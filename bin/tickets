@@ -8,7 +8,7 @@ usage() {
         '  list [--all] [--] [query]' \
         '                List tickets by status, newest file creation time first.' \
         '                Use modification time if ls lacks creation-time sorting.' \
-        '                Show only 10 done tickets unless --all is given.' \
+        '                Show up to 10 tickets per status unless --all is given.' \
         '                Optionally filter descriptions by a case-insensitive extended regex.' \
         '  show <id>     Print a ticket by its 8-digit hexadecimal ID.' \
         '  help          Show this help (default).' '' \
@@ -80,17 +80,14 @@ tickets_by_creation_time() (
 )
 
 list_status() (
-    status_dir=$1
+    status_path=$1
     shift
-    status_path=$board/$status_dir
     if [ ! -d "$status_path" ]; then
         printf '  -\n'
         return
     fi
     cd "$status_path" || return 1
     tickets=$(tickets_by_creation_time) || return 1
-    limit=0
-    [ "$status_dir" != 3-done ] || limit=$done_limit
     matched=0
     while IFS= read -r ticket; do
         [ -n "$ticket" ] || continue
@@ -126,7 +123,7 @@ list_board() {
 
     for status_dir in $status_dirs; do
         printf '%s:\n' "${status_dir#*-}"
-        list_status "$status_dir" "$@" || return "$?"
+        list_status "$board/$status_dir" "$@" || return "$?"
     done
 }
 
@@ -174,9 +171,9 @@ case $subcommand in
         ;;
     init) [ "$#" -eq 0 ] || usage_error ;;
     list)
-        done_limit=10
+        limit=10
         if [ "${1-}" = --all ]; then
-            done_limit=0
+            limit=0
             shift
         fi
         [ "${1-}" != -- ] || shift

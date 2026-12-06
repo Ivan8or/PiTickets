@@ -61,9 +61,10 @@ test("list and show ignore filenames without a leading ID and title", (t) => {
 	}
 });
 
-test("list shows only the ten newest done tickets unless --all is given", (t) => {
+test("list shows the ten newest tickets per status unless --all is given", (t) => {
 	const { write, run } = board(t);
-	for (const [status, count] of [["3-done", 20], ["1-todo", 11], ["2-active", 11]]) {
+	const statuses = [["3-done", 20], ["1-todo", 11], ["2-active", 12]];
+	for (const [status, count] of statuses) {
 		for (let n = 1; n <= count; n++) {
 			const id = `${status[0]}${String(n).padStart(7, "0")}`;
 			write(status, `${id}-example.md`, `Ticket ${n}`);
@@ -72,15 +73,20 @@ test("list shows only the ten newest done tickets unless --all is given", (t) =>
 
 	const full = run("list", "--all");
 	assert.equal(full.status, 0, full.stderr);
-	const [done, rest] = full.stdout.split("\ntodo:\n");
-	const rows = done.split("\n");
-	assert.equal(rows.length, 21);
-	assert.equal((rest.match(/^  1\d{7} \| /gm) ?? []).length, 11);
-	assert.equal((rest.match(/^  2\d{7} \| /gm) ?? []).length, 11);
+	const sections = full.stdout.trimEnd().split(/\n(?=\w+:\n)/);
+	assert.equal(sections.length, statuses.length);
+	const expected = sections.map((section, index) => {
+		const [status, count] = statuses[index];
+		const [heading, ...rows] = section.split("\n");
+		assert.equal(heading, `${status.slice(2)}:`);
+		assert.equal(rows.length, count);
+		assert.ok(rows.every((row) => row.startsWith(`  ${status[0]}`)));
+		return [heading, ...rows.slice(0, 10), `  (and ${count - 10} more)`, ""].join("\n");
+	});
 
 	const listed = run("list");
 	assert.equal(listed.status, 0, listed.stderr);
-	assert.equal(listed.stdout, `${rows.slice(0, 11).join("\n")}\n  (and 10 more)\ntodo:\n${rest}`);
+	assert.equal(listed.stdout, expected.join(""));
 });
 
 test("list counts only matching done tickets toward the limit", (t) => {
