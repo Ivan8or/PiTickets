@@ -29,7 +29,7 @@ test("list and show use the leading ID, not a hex word in the title", (t) => {
 	write("1-todo", "project-notes-deadbeef.md", "Project notes");
 	const listed = run("list");
 	assert.equal(listed.status, 0, listed.stderr);
-	assert.match(listed.stdout, /^todo:\n  61ba3e9d \| Rename the example$/m);
+	assert.match(listed.stdout, /^todo \(1\):\n  61ba3e9d \| Rename the example$/m);
 	assert.doesNotMatch(listed.stdout, /Project notes/);
 
 	const shown = run("show", "61ba3e9d");
@@ -52,7 +52,7 @@ test("list and show ignore filenames without a leading ID and title", (t) => {
 	write("1-todo", "deadbeef-.md", "Ticket without a title");
 	const listed = run("list");
 	assert.equal(listed.status, 0, listed.stderr);
-	assert.match(listed.stdout, /^todo:\n  -$/m);
+	assert.match(listed.stdout, /^todo \(0\):\n  -$/m);
 
 	for (const id of ["61ba3e9d", "deadbeef"]) {
 		const shown = run("show", id);
@@ -73,12 +73,12 @@ test("list shows the ten newest tickets per status unless --all is given", (t) =
 
 	const full = run("list", "--all");
 	assert.equal(full.status, 0, full.stderr);
-	const sections = full.stdout.trimEnd().split(/\n(?=\w+:\n)/);
+	const sections = full.stdout.trimEnd().split(/\n(?=\w+ \(\d+\):\n)/);
 	assert.equal(sections.length, statuses.length);
 	const expected = sections.map((section, index) => {
 		const [status, count] = statuses[index];
 		const [heading, ...rows] = section.split("\n");
-		assert.equal(heading, `${status.slice(2)}:`);
+		assert.equal(heading, `${status.slice(2)} (${count}):`);
 		assert.equal(rows.length, count);
 		assert.ok(rows.every((row) => row.startsWith(`  ${status[0]}`)));
 		return [heading, ...rows.slice(0, 10), `  (and ${count - 10} more)`, ""].join("\n");
@@ -106,7 +106,8 @@ test("list counts only matching done tickets toward the limit", (t) => {
 	const eleven = run("list", "^match ");
 	assert.equal(eleven.status, 0, eleven.stderr);
 	assert.equal((eleven.stdout.match(/^  \d{8} \| Match /gm) ?? []).length, 10);
-	assert.match(eleven.stdout, /\n  \(and 1 more\)\ntodo:\n/);
+	assert.match(eleven.stdout, /\n  \(and 1 more\)\ntodo \(0\):\n/);
+	assert.match(eleven.stdout, /^done \(11\):$/m);
 	assert.doesNotMatch(eleven.stdout, /Different description/);
 });
 

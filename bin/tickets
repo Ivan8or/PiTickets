@@ -81,14 +81,16 @@ tickets_by_creation_time() (
 
 list_status() (
     status_path=$1
-    shift
+    status=$2
+    shift 2
     if [ ! -d "$status_path" ]; then
-        printf '  -\n'
+        printf '%s (0):\n  -\n' "$status"
         return
     fi
     cd "$status_path" || return 1
     tickets=$(tickets_by_creation_time) || return 1
     matched=0
+    rows=
     while IFS= read -r ticket; do
         [ -n "$ticket" ] || continue
         id=$(ticket_id "$ticket") || continue
@@ -104,14 +106,22 @@ list_status() (
         if [ "$limit" -gt 0 ] && [ "$matched" -gt "$limit" ]; then
             continue
         fi
-        printf '  %s | %s\n' "$id" "$description" || return 1
+        if [ -n "$rows" ]; then
+            rows="$rows
+"
+        fi
+        rows="${rows}  $id | $description"
     done <<EOF
 $tickets
 EOF
+    printf '%s (%s):\n' "$status" "$matched"
     if [ "$matched" -eq 0 ]; then
         printf '  -\n'
-    elif [ "$limit" -gt 0 ] && [ "$matched" -gt "$limit" ]; then
-        printf '  (and %s more)\n' "$((matched - limit))"
+    else
+        printf '%s\n' "$rows"
+        if [ "$limit" -gt 0 ] && [ "$matched" -gt "$limit" ]; then
+            printf '  (and %s more)\n' "$((matched - limit))"
+        fi
     fi
 )
 
@@ -122,8 +132,7 @@ list_board() {
     fi
 
     for status_dir in $status_dirs; do
-        printf '%s:\n' "${status_dir#*-}"
-        list_status "$board/$status_dir" "$@" || return "$?"
+        list_status "$board/$status_dir" "${status_dir#*-}" "$@" || return "$?"
     done
 }
 
