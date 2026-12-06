@@ -12,6 +12,21 @@ interface Ticket {
 	label: string;
 }
 
+interface TicketQueue {
+	pending: Ticket[];
+	current?: Ticket;
+	picker?: Promise<void>;
+	advancing?: boolean;
+	interrupted?: boolean;
+	closed?: boolean;
+}
+
+// Pi reloads the extension when it switches sessions. Share only live ticket
+// queues so the replacement command handler can edit the runner's queue.
+const liveQueuesKey = Symbol.for("pi-tickets.live-queues");
+const scope = globalThis as typeof globalThis & { [liveQueuesKey]?: Map<string, TicketQueue> };
+const liveQueues = scope[liveQueuesKey] ??= new Map<string, TicketQueue>();
+
 async function listTodo(pi: ExtensionAPI, cwd: string): Promise<Ticket[]> {
 	const { stdout, stderr, code, killed } = await pi.exec(ticketsCli, ["list"], { cwd, timeout: 10_000 });
 	if (code !== 0 || killed) {
@@ -35,11 +50,18 @@ async function listTodo(pi: ExtensionAPI, cwd: string): Promise<Ticket[]> {
 	return tickets;
 }
 
-function pickTickets(ctx: ExtensionCommandContext, tickets: Ticket[]): Promise<Ticket[] | undefined> {
+function pickTickets(
+	ctx: ExtensionCommandContext,
+	tickets: Ticket[],
+	selectedCount: number,
+	editing: boolean,
+): Promise<Ticket[] | undefined> {
+	const title = editing ? "Ticket queue" : "Todo tickets";
+	const action = editing || !ctx.isIdle() ? "save" : "run";
 	return ctx.ui.custom<Ticket[] | undefined>((tui, theme, keys, done) => {
 		let cursor = 0;
 		let offset = 0;
-		const selected: number[] = [];
+		const selected = Array.from({ length: selectedCount }, (_, index) => index);
 		// Leave room for the picker header, controls, hidden count, and Pi's own UI.
 		const pageSize = () => Math.max(1, Math.min(10, tickets.length, tui.terminal.rows - 9));
 
@@ -52,14 +74,14 @@ function pickTickets(ctx: ExtensionCommandContext, tickets: Ticket[]): Promise<T
 				offset = Math.max(offset, cursor - limit + 1);
 				const end = offset + limit;
 				const lines = [
-					theme.fg("accent", `Todo tickets (${cursor + 1}/${tickets.length}) · ${selected.length} selected`),
+					theme.fg("accent", `${title} (${cursor + 1}/${tickets.length}) · ${selected.length} selected`),
 				];
 				for (let i = offset; i < end; i++) {
 					const order = selected.indexOf(i) + 1;
 					const row = `${i === cursor ? "> " : "  "}[${order || " "}] ${tickets[i].label}`;
 					lines.push(i === cursor ? theme.fg("accent", row) : row);
 				}
-				lines.push(theme.fg("dim", "↑/↓ move · Space toggle · Enter run · Esc cancel"));
+				lines.push(theme.fg("dim", `↑/↓ move · Space toggle · Enter ${action} · Esc cancel`));
 				const hiddenBelow = tickets.length - end;
 				lines.push(theme.fg("dim", `${hiddenBelow} ticket${hiddenBelow === 1 ? "" : "s"} hidden below`));
 				return lines.map((line) => truncateToWidth(line, width));
@@ -67,7 +89,7 @@ function pickTickets(ctx: ExtensionCommandContext, tickets: Ticket[]): Promise<T
 			handleInput(data) {
 				if (keys.matches(data, "tui.select.cancel")) return done(undefined);
 				if (keys.matches(data, "tui.select.confirm")) {
-					return done((selected.length ? selected : [cursor]).map((index) => tickets[index]));
+					return done((editing || selected.length ? selected : [cursor]).map((index) => tickets[index]));
 				}
 				if (matchesKey(data, "space")) {
 					const index = selected.indexOf(cursor);
@@ -84,70 +106,135 @@ function pickTickets(ctx: ExtensionCommandContext, tickets: Ticket[]): Promise<T
 				tui.requestRender();
 			},
 		};
-	}, { blocked: { kind: "question", message: "Select todo tickets" } });
+	}, { blocked: { kind: "question", message: editing ? "Edit ticket queue" : "Select todo tickets" } });
 }
 
-async function runTickets(ctx: ExtensionCommandContext, tickets: Ticket[], index = 0): Promise<void> {
-	if (index === tickets.length) {
-		if (tickets.length > 1) {
-			const result = await ctx.newSession({
-				setup: async (session) => {
-					session.appendSessionInfo(summaryTitle);
-					session.appendCustomEntry(summaryType, tickets.map(({ label }) => `- ${label} — completed`).join("\n"));
-				},
-			});
-			if (result.cancelled) ctx.ui.notify("Opening the ticket run summary was cancelled.", "warning");
-		}
+async function editQueue(pi: ExtensionAPI, ctx: ExtensionCommandContext, queue: TicketQueue, editing: boolean): Promise<void> {
+	let todo: Ticket[];
+	try {
+		todo = await listTodo(pi, ctx.cwd);
+	} catch (error) {
+		if (!queue.closed) ctx.ui.notify(`Could not load todo tickets: ${error instanceof Error ? error.message : error}`, "error");
 		return;
 	}
+	if (queue.closed) return;
 
-	const ticket = tickets[index];
-	const result = await ctx.newSession({
-		setup: async (session) => {
-			session.appendSessionInfo(ticket.label);
-		},
-		withSession: async (replacement) => {
-			// Both the prompt and the next switch must use the new session's context.
-			try {
-				await replacement.sendUserMessage(`complete ticket ${ticket.id}`);
-				await replacement.waitForIdle();
-				const reply = replacement.sessionManager.getBranch().findLast(
-					(entry) => entry.type === "message" && entry.message.role === "assistant",
-				);
-				// A settled run can still have been aborted, truncated, or failed.
-				if (reply?.type !== "message" || reply.message.role !== "assistant" || reply.message.stopReason !== "stop") {
-					replacement.ui.notify(`Ticket ${ticket.id} did not finish normally. Stopping the ticket run.`, "warning");
-					return;
-				}
-			} catch (error) {
-				replacement.ui.notify(`Could not run ticket ${ticket.id}: ${error instanceof Error ? error.message : error}`, "error");
-				return;
-			}
-			await runTickets(replacement, tickets, index + 1);
-		},
+	// Show queued tickets first in run order, then the unselected todo rows.
+	const available = new Map(todo.map((ticket) => [ticket.id, ticket]));
+	if (queue.current) available.delete(queue.current.id);
+	const queued = queue.pending.map((ticket) => {
+		const latest = available.get(ticket.id) ?? ticket;
+		available.delete(ticket.id);
+		return latest;
 	});
-	if (result.cancelled) ctx.ui.notify(`Opening the session for ticket ${ticket.id} was cancelled.`, "warning");
+	const tickets = [...queued, ...available.values()];
+	if (tickets.length === 0) return ctx.ui.notify("No todo tickets.", "info");
+	const selected = await pickTickets(ctx, tickets, queued.length, editing);
+	if (selected && !queue.closed && !queue.interrupted) queue.pending = selected;
+}
+
+async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, completed: Ticket[] = []): Promise<void> {
+	try {
+		while (!queue.closed) {
+			await ctx.waitForIdle();
+			if (queue.closed) return;
+			if (queue.picker) await queue.picker;
+			else if (ctx.isIdle()) break;
+		}
+		if (queue.closed || queue.interrupted) return;
+		queue.advancing = true;
+		const [ticket, ...pending] = queue.pending;
+		queue.pending = [];
+		if (!ticket) {
+			if (completed.length > 1) {
+				const result = await ctx.newSession({
+					setup: async (session) => {
+						session.appendSessionInfo(summaryTitle);
+						session.appendCustomEntry(summaryType, completed.map(({ label }) => `- ${label} — completed`).join("\n"));
+					},
+				});
+				if (result.cancelled) ctx.ui.notify("Opening the ticket run summary was cancelled.", "warning");
+			}
+			return;
+		}
+
+		const result = await ctx.newSession({
+			setup: async (session) => {
+				session.appendSessionInfo(ticket.label);
+			},
+			withSession: async (replacement) => {
+				const id = replacement.sessionManager.getSessionId();
+				const next: TicketQueue = { current: ticket, pending };
+				liveQueues.set(id, next);
+				try {
+					await replacement.sendUserMessage(`complete ticket ${ticket.id}`);
+					await replacement.waitForIdle();
+					if (next.closed) return;
+					const reply = replacement.sessionManager.getBranch().findLast(
+						(entry) => entry.type === "message" && entry.message.role === "assistant",
+					);
+					if (next.interrupted || reply?.type !== "message" || reply.message.role !== "assistant" || reply.message.stopReason !== "stop") {
+						next.interrupted = true;
+						replacement.ui.notify(`Ticket ${ticket.id} did not finish normally. Stopping the ticket run.`, "warning");
+						return;
+					}
+					completed.push(ticket);
+					await runQueue(replacement, next, completed);
+				} catch (error) {
+					if (!next.closed) replacement.ui.notify(`Could not run ticket ${ticket.id}: ${error instanceof Error ? error.message : error}`, "error");
+				} finally {
+					next.closed = true;
+					if (liveQueues.get(id) === next) liveQueues.delete(id);
+				}
+			},
+		});
+		if (result.cancelled) ctx.ui.notify(`Opening the session for ticket ${ticket.id} was cancelled.`, "warning");
+	} catch (error) {
+		if (!queue.closed) ctx.ui.notify(`Could not advance the ticket queue: ${error instanceof Error ? error.message : error}`, "error");
+	} finally {
+		queue.advancing = false;
+	}
 }
 
 export default function ticketsCommands(pi: ExtensionAPI) {
+	const foreign: TicketQueue = { pending: [] };
+	let waiting = false;
+	pi.on("session_shutdown", (_event, ctx) => {
+		foreign.closed = true;
+		const id = ctx.sessionManager.getSessionId();
+		const current = liveQueues.get(id);
+		if (current) {
+			current.closed = true;
+			liveQueues.delete(id);
+		}
+	});
+	pi.on("agent_settled", (event, ctx) => {
+		// Pi can become idle because a turn was interrupted or its session was switched.
+		if (!event.aborted) return;
+		const queue = liveQueues.get(ctx.sessionManager.getSessionId());
+		if (queue) queue.interrupted = true;
+		else foreign.pending = [];
+	});
 	pi.registerEntryRenderer<string>(summaryType, (entry, _options, theme) =>
 		new Text(`${theme.fg("accent", summaryTitle)}\n${entry.data ?? ""}`, 1, 0),
 	);
 	pi.registerCommand("tickets", {
-		description: "Select todo tickets to run in separate sessions",
+		description: "Select todo tickets or edit the ticket queue",
 		handler: async (_args, ctx) => {
 			if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
-			if (!ctx.isIdle()) return ctx.ui.notify("Wait for the current response before using /tickets.", "warning");
-
-			let tickets: Ticket[];
+			const queue = liveQueues.get(ctx.sessionManager.getSessionId()) ?? foreign;
+			if (queue.closed || queue.advancing || queue.picker) return;
+			queue.picker = editQueue(pi, ctx, queue, waiting || Boolean(queue.current));
 			try {
-				tickets = await listTodo(pi, ctx.cwd);
-			} catch (error) {
-				return ctx.ui.notify(`Could not load todo tickets: ${error instanceof Error ? error.message : error}`, "error");
+				await queue.picker;
+			} finally {
+				queue.picker = undefined;
 			}
-			if (tickets.length === 0) return ctx.ui.notify("No todo tickets.", "info");
-			const selected = await pickTickets(ctx, tickets);
-			if (selected?.length) await runTickets(ctx, selected);
+			if (queue === foreign && !waiting && !queue.closed && queue.pending.length) {
+				waiting = true;
+				// Return control to the editor so /tickets can be opened again while we wait.
+				void runQueue(ctx, queue).finally(() => { waiting = false; });
+			}
 		},
 	});
 }

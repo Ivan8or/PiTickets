@@ -2,7 +2,11 @@
   "name": "pi-tickets",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "keywords": ["pi-package"],
+  "scripts": {
+    "test": "node --test"
+  },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
