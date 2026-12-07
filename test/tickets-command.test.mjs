@@ -26,6 +26,8 @@ const {
 
 const [a, b, c, d] = ["00000001", "00000002", "00000003", "00000004"];
 const label = (id) => `${id} | Test ticket ${id}`;
+const defaultOutput = "Finished the test ticket.";
+const summaryBody = (...ids) => `${ids.map((id) => `---\n${label(id)}\n\n${defaultOutput}`).join("\n")}\n---`;
 const keys = { down: "\x1b[B", home: "\x1b[H", end: "\x1b[F", space: " ", enter: "\r", escape: "\x1b" };
 let nextSessionId = 0;
 
@@ -60,6 +62,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 		let sessionModel = initialModel;
 		const id = `test-session-${++nextSessionId}`;
 		const hooks = new Map();
+		const entryRenderers = new Map();
 		const switched = Promise.withResolvers();
 		let command, pickerReady, turn;
 		let closed = false;
@@ -118,7 +121,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 		};
 		ticketsCommands({
 			on: (event, callback) => hooks.set(event, callback),
-			registerEntryRenderer() {},
+			registerEntryRenderer: (type, renderer) => entryRenderers.set(type, renderer),
 			registerCommand: (_name, { handler }) => { command = handler; },
 			setModel: async (model) => { sessionModel = model; return true; },
 		});
@@ -129,11 +132,15 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 			startNewSession: async () => { await hooks.get("session_start")?.({ reason: "new" }, ctx); },
 			switched: switched.promise,
 			runFinished,
-			async finish({ aborted = false, stopReason = "stop" } = {}) {
-				assert.ok(turn, "There must be a turn to finish");
+			renderCustomEntries: () => sessionManager.getBranch().flatMap((entry) => {
+				if (entry.type !== "custom") return [];
+				const component = entryRenderers.get(entry.customType)?.(entry, {}, { fg: (_color, line) => line });
+				return component?.render(80).map((line) => line.trim()) ?? [];
+			}).join("\n"),
+			appendAssistant(content, stopReason) {
 				sessionManager.appendMessage({
 					role: "assistant",
-					content: [{ type: "text", text: "Finished the test ticket." }],
+					content,
 					api: "test-api",
 					provider: sessionModel.provider,
 					model: sessionModel.id,
@@ -144,6 +151,10 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 					stopReason,
 					timestamp: Date.now(),
 				});
+			},
+			async finish({ aborted = false, stopReason = "stop", content = [{ type: "text", text: defaultOutput }] } = {}) {
+				assert.ok(turn, "There must be a turn to finish");
+				this.appendAssistant(content, stopReason);
 				await hooks.get("agent_settled")({ aborted }, ctx);
 				const settled = turn;
 				turn = undefined;
@@ -221,6 +232,8 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	assert.deepEqual(app.prompts, [`complete ticket ${id}`]);
 	await first.finish();
 	await first.runFinished;
+	assert.equal(app.current().title, "Ticket run summary");
+	assert.equal(app.current().renderCustomEntries(), `---\n${id} | Rename the example\n\n${defaultOutput}\n---`);
 });
 
 test("resolves explicit ticket prefixes across statuses in argument order", async (t) => {
@@ -260,6 +273,39 @@ test("runs explicit ticket IDs in argument order with the default model", async 
 	await first.runFinished;
 	assert.deepEqual(app.prompts, [`complete ticket ${b}`, `complete ticket ${a}`]);
 	assert.deepEqual(app.promptModels, [defaultModel, defaultModel]);
+});
+
+test("renders each ticket's final assistant text in run order", async (t) => {
+	const app = harness(t, [a, b]);
+	await app.origin.runTickets([b, a]);
+
+	const first = await app.origin.switched;
+	first.appendAssistant([{ type: "text", text: "I will inspect the files." }], "toolUse");
+	await first.finish({ content: [
+		{ type: "thinking", thinking: "Private reasoning" },
+		{ type: "text", text: "Updated the files.\r\n\r\n\x1b[32mTests passed.\x1b[0m" },
+		{ type: "text", text: "Committed the changes." },
+	] });
+	const second = await first.switched;
+	await second.finish({ content: [{ type: "text", text: "Updated the docs." }] });
+	await first.runFinished;
+
+	assert.equal(app.current().title, "Ticket run summary");
+	assert.equal(app.current().renderCustomEntries(), [
+		"---", label(b), "", "Updated the files.", "", "Tests passed.", "Committed the changes.",
+		"---", label(a), "", "Updated the docs.", "---",
+	].join("\n"));
+	assert.deepEqual(app.prompts, [`complete ticket ${b}`, `complete ticket ${a}`]);
+});
+
+test("still shows the summary when the final reply has no text", async (t) => {
+	const app = harness(t, [a]);
+	await app.origin.runTickets([a]);
+	const first = await app.origin.switched;
+	await first.finish({ content: [{ type: "thinking", thinking: "Private reasoning" }] });
+	await first.runFinished;
+
+	assert.equal(app.current().renderCustomEntries(), `---\n${label(a)}\n\n(No final assistant text.)\n---`);
 });
 
 test("persists each ticket run as a named, resumable session", async (t) => {
@@ -404,6 +450,7 @@ test("shows all todo tickets in newest-first order across picker pages", async (
 	picker.press("end");
 	assert.deepEqual(picker.ids(), ordered.slice(-10));
 	await picker.close("escape");
+	assert.equal(app.sessions.length, 1);
 });
 
 test("edits a foreign turn's pending selection and waits for the picker to close", async (t) => {
@@ -436,7 +483,7 @@ test("edits a foreign turn's pending selection and waits for the picker to close
 	await second.finish();
 	await first.runFinished;
 	assert.deepEqual(app.prompts, ["Ordinary turn", `complete ticket ${a}`, `complete ticket ${b}`]);
-	assert.deepEqual(app.summaries, [`- ${label(a)} — completed\n- ${label(b)} — completed`]);
+	assert.deepEqual(app.summaries, [summaryBody(a, b)]);
 });
 
 test("saving an empty pending queue does not run the highlighted ticket", async (t) => {
@@ -486,7 +533,7 @@ test("edits a ticket session's remaining queue and excludes the current ticket",
 	await second.finish();
 	await first.runFinished;
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`, `complete ticket ${d}`]);
-	assert.deepEqual(app.summaries, [`- ${label(a)} — completed\n- ${label(d)} — completed`]);
+	assert.deepEqual(app.summaries, [summaryBody(a, d)]);
 });
 
 test("adds another ticket during a single-ticket run", async (t) => {
@@ -581,10 +628,10 @@ test("the runner skips a ticket moved to done and keeps the remaining run order"
 	await third.finish();
 	await first.runFinished;
 	assert.deepEqual(app.prompts, [a, d, c].map((id) => `complete ticket ${id}`));
-	assert.deepEqual(app.summaries, [[a, d, c].map((id) => `- ${label(id)} — completed`).join("\n")]);
+	assert.deepEqual(app.summaries, [summaryBody(a, d, c)]);
 });
 
-test("the runner starts no ticket when every remaining ticket is done", async (t) => {
+test("shows a one-ticket summary when every remaining ticket is already done", async (t) => {
 	const app = harness(t, [a, b]);
 	const picker = await app.origin.pick();
 	picker.toggle(a);
@@ -594,8 +641,9 @@ test("the runner starts no ticket when every remaining ticket is done", async (t
 	const first = await app.origin.switched;
 	app.moveTicket(b, "1-todo", "3-done");
 	await first.finish();
-	await Promise.race([first.runFinished, first.switched]);
-	assert.equal(app.current(), first);
+	await first.runFinished;
+	assert.equal(app.current().title, "Ticket run summary");
+	assert.deepEqual(app.summaries, [summaryBody(a)]);
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
 });
 
@@ -620,5 +668,6 @@ for (const outcome of [{ aborted: true }, { stopReason: "error" }]) {
 		await first.runFinished;
 		assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
 		assert.match(app.notifications[0]?.[0], /did not finish normally/);
+		assert.equal(app.current(), first);
 	});
 }

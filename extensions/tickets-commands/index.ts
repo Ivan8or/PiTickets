@@ -13,6 +13,11 @@ interface Ticket {
 	label: string;
 }
 
+interface TicketResult {
+	label: string;
+	output: string;
+}
+
 interface TicketQueue {
 	pending: Ticket[];
 	current?: Ticket;
@@ -270,7 +275,7 @@ async function editQueue(ctx: ExtensionCommandContext, queue: TicketQueue, editi
 	if (selected && !queue.closed && !queue.interrupted) queue.pending = selected;
 }
 
-async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, completed: Ticket[] = []): Promise<void> {
+async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, completed: TicketResult[] = []): Promise<void> {
 	try {
 		while (!queue.closed && !queue.interrupted) {
 			await ctx.waitForIdle();
@@ -295,11 +300,12 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 		const [ticket, ...pending] = queue.pending;
 		queue.pending = [];
 		if (!ticket) {
-			if (completed.length > 1) {
+			if (completed.length > 0) {
+				const sections = completed.map(({ label, output }) => `---\n${label}\n\n${output || "(No final assistant text.)"}`);
 				const result = await ctx.newSession({
 					setup: async (session) => {
 						session.appendSessionInfo(summaryTitle);
-						session.appendCustomEntry(summaryType, completed.map(({ label }) => `- ${label} — completed`).join("\n"));
+						session.appendCustomEntry(summaryType, `${sections.join("\n")}\n---`);
 					},
 				});
 				if (result.cancelled) ctx.ui.notify("Opening the ticket run summary was cancelled.", "warning");
@@ -350,7 +356,13 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 							replacement.ui.notify(`Ticket ${ticket.id} did not finish normally. Stopping the ticket run.`, "warning");
 							return;
 						}
-						completed.push(ticket);
+						const text = reply.message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+						// Text preserves terminal escapes, so strip controls while keeping line breaks and tabs.
+						const output = stripVTControlCharacters(text)
+							.replace(/\r\n?/g, "\n")
+							.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
+							.trimEnd();
+						completed.push({ label: ticket.label, output });
 						await runQueue(replacement, next, completed);
 					} catch (error) {
 						if (!next.closed) {
@@ -416,9 +428,7 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 			if (queue) queue.interrupted = true;
 			else foreign.pending = [];
 		});
-		pi.registerEntryRenderer<string>(summaryType, (entry, _options, theme) =>
-			new Text(`${theme.fg("accent", summaryTitle)}\n${entry.data ?? ""}`, 1, 0),
-		);
+		pi.registerEntryRenderer<string>(summaryType, (entry) => new Text(entry.data ?? "", 1, 0));
 		// Pi submits `tickets` and each positional ID as separate initial prompts. Consume them before the model sees them.
 		pi.on("input", (event) => {
 			const startup = scope[startupTicketRunKey];

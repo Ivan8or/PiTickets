@@ -37,11 +37,12 @@ Interrupting the turn stops the queued work.
 
 With Pi's normal session persistence enabled, each ticket gets its own saved
 session titled `id | description` and the user message `complete ticket <id>`.
-Find and reopen these sessions with `/resume`. A single ticket leaves its
-session open. A batch runs one ticket at a time, then opens a separate summary
-session without asking the model to write the report. If you abort a run or the
-turn does not finish normally, the queue stops in that ticket's session.
-The summary reports completed Pi runs; it does not verify or change board status.
+Find and reopen these sessions with `/resume`. The queue runs one ticket at a
+time, then opens a separate summary session, even if only one ticket ran. The
+summary lists each ticket's ID and description followed by its final assistant
+reply, in run order. It does not ask the model to write a new report or verify
+or change board status. If you abort a run or the turn does not finish normally,
+the queue stops in that ticket's session.
 
 ## Start an ordered ticket run from the command line
 
