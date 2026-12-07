@@ -1,8 +1,8 @@
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { DynamicBorder, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { Container, matchesKey, parseColor, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
 const ticketFilename = /^([\da-fA-F]{8})-[^\r\n]+\.md$/;
 const summaryType = "tickets-commands.summary";
@@ -13,8 +13,7 @@ interface Ticket {
 	label: string;
 }
 
-interface TicketResult {
-	label: string;
+interface TicketResult extends Ticket {
 	output: string;
 }
 
@@ -301,11 +300,10 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 		queue.pending = [];
 		if (!ticket) {
 			if (completed.length > 0) {
-				const sections = completed.map(({ label, output }) => `---\n${label}\n\n${output || "(No final assistant text.)"}`);
 				const result = await ctx.newSession({
 					setup: async (session) => {
 						session.appendSessionInfo(summaryTitle);
-						session.appendCustomEntry(summaryType, `${sections.join("\n")}\n---`);
+						session.appendCustomEntry(summaryType, completed);
 					},
 				});
 				if (result.cancelled) ctx.ui.notify("Opening the ticket run summary was cancelled.", "warning");
@@ -362,7 +360,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 							.replace(/\r\n?/g, "\n")
 							.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
 							.trimEnd();
-						completed.push({ label: ticket.label, output });
+						completed.push({ id: ticket.id, label: ticket.label, output });
 						await runQueue(replacement, next, completed);
 					} catch (error) {
 						if (!next.closed) {
@@ -428,7 +426,29 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 			if (queue) queue.interrupted = true;
 			else foreign.pending = [];
 		});
-		pi.registerEntryRenderer<string>(summaryType, (entry) => new Text(entry.data ?? "", 1, 0));
+		pi.registerEntryRenderer<TicketResult[] | string>(summaryType, (entry, _options, theme) => {
+			const results = entry.data;
+			// Older sessions stored one plain-text summary instead of per-ticket data.
+			if (!Array.isArray(results)) return new Text(results ?? "", 1, 0);
+
+			// Use darker colors against light themes so descriptions and replies stay readable.
+			const light = theme.appearance === "light";
+			const pink = parseColor(light ? "#a91e65" : "#ff8ac9");
+			const descriptionColor = light ? "text" : parseColor("#ffffff");
+			const gray = parseColor(light ? "#5e5e5e" : "#a8a8a8");
+			const summary = new Container();
+			const border = new DynamicBorder((line) => theme.fg("borderAccent", line));
+			summary.addChild(border);
+			for (const { id, label, output } of results) {
+				const header = theme.style(id, { fg: pink, bold: true })
+					+ theme.style(label.slice(id.length), { fg: descriptionColor });
+				summary.addChild(new Text(header, 1, 0));
+				summary.addChild(new Spacer(1));
+				summary.addChild(new Text(theme.style(output || "(No final assistant text.)", { fg: gray }), 1, 0));
+				summary.addChild(border);
+			}
+			return summary;
+		});
 		// Pi submits `tickets` and each positional ID as separate initial prompts. Consume them before the model sees them.
 		pi.on("input", (event) => {
 			const startup = scope[startupTicketRunKey];

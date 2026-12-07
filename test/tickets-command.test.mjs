@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { getKeybindings } from "@earendil-works/pi-tui";
+import { stripVTControlCharacters } from "node:util";
+import { getKeybindings, parseColor, visibleWidth } from "@earendil-works/pi-tui";
 
 // Load the extension from an installation that has no bundled CLI.
 const installation = mkdtempSync(join(tmpdir(), "pi-tickets-extension-"));
@@ -17,7 +18,8 @@ mkdirSync(dependencies, { recursive: true });
 const tuiPackage = findPackageJSON("@earendil-works/pi-tui", import.meta.url);
 symlinkSync(dirname(tuiPackage), join(dependencies, "pi-tui"), "junction");
 const codingAgentPackage = findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url);
-const { SessionManager } = await import(pathToFileURL(join(dirname(codingAgentPackage), "dist", "index.js")));
+symlinkSync(dirname(codingAgentPackage), join(dependencies, "pi-coding-agent"), "junction");
+const { SessionManager, Theme } = await import(pathToFileURL(join(dirname(codingAgentPackage), "dist", "index.js")));
 const {
 	default: ticketsCommands,
 	parseTicketInvocation,
@@ -27,7 +29,14 @@ const {
 const [a, b, c, d] = ["00000001", "00000002", "00000003", "00000004"];
 const label = (id) => `${id} | Test ticket ${id}`;
 const defaultOutput = "Finished the test ticket.";
-const summaryBody = (...ids) => `${ids.map((id) => `---\n${label(id)}\n\n${defaultOutput}`).join("\n")}\n---`;
+const summaryResults = (...ids) => ids.map((id) => ({ id, label: label(id), output: defaultOutput }));
+const testTheme = (appearance) => new Theme(
+	{ borderAccent: "#a67de3", text: "#333333", muted: "#777777", thinkingXhigh: "" },
+	{ selectedBg: "" }, "truecolor", { appearance },
+);
+const summaryTheme = testTheme("dark");
+const plainLines = (lines) => lines.map((line) => stripVTControlCharacters(line).trim());
+const rule = "─".repeat(80);
 const keys = { down: "\x1b[B", home: "\x1b[H", end: "\x1b[F", space: " ", enter: "\r", escape: "\x1b" };
 let nextSessionId = 0;
 
@@ -132,11 +141,11 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 			startNewSession: async () => { await hooks.get("session_start")?.({ reason: "new" }, ctx); },
 			switched: switched.promise,
 			runFinished,
-			renderCustomEntries: () => sessionManager.getBranch().flatMap((entry) => {
+			renderCustomEntries: (width = 80, theme = summaryTheme) => sessionManager.getBranch().flatMap((entry) => {
 				if (entry.type !== "custom") return [];
-				const component = entryRenderers.get(entry.customType)?.(entry, {}, { fg: (_color, line) => line });
-				return component?.render(80).map((line) => line.trim()) ?? [];
-			}).join("\n"),
+				const component = entryRenderers.get(entry.customType)?.(entry, {}, theme);
+				return component?.render(width) ?? [];
+			}),
 			appendAssistant(content, stopReason) {
 				sessionManager.appendMessage({
 					role: "assistant",
@@ -233,7 +242,7 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	await first.finish();
 	await first.runFinished;
 	assert.equal(app.current().title, "Ticket run summary");
-	assert.equal(app.current().renderCustomEntries(), `---\n${id} | Rename the example\n\n${defaultOutput}\n---`);
+	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [rule, `${id} | Rename the example`, "", defaultOutput, rule]);
 });
 
 test("resolves explicit ticket prefixes across statuses in argument order", async (t) => {
@@ -275,7 +284,7 @@ test("runs explicit ticket IDs in argument order with the default model", async 
 	assert.deepEqual(app.promptModels, [defaultModel, defaultModel]);
 });
 
-test("renders each ticket's final assistant text in run order", async (t) => {
+test("renders styled ticket headers, borders, and final assistant text in run order", async (t) => {
 	const app = harness(t, [a, b]);
 	await app.origin.runTickets([b, a]);
 
@@ -284,17 +293,32 @@ test("renders each ticket's final assistant text in run order", async (t) => {
 	await first.finish({ content: [
 		{ type: "thinking", thinking: "Private reasoning" },
 		{ type: "text", text: "Updated the files.\r\n\r\n\x1b[32mTests passed.\x1b[0m" },
-		{ type: "text", text: "Committed the changes." },
+		{ type: "text", text: "---\nCommitted the changes." },
 	] });
 	const second = await first.switched;
-	await second.finish({ content: [{ type: "text", text: "Updated the docs." }] });
+	await second.finish({ content: [{ type: "text", text: "Updated the docs. 日本語" }] });
 	await first.runFinished;
 
-	assert.equal(app.current().title, "Ticket run summary");
-	assert.equal(app.current().renderCustomEntries(), [
-		"---", label(b), "", "Updated the files.", "", "Tests passed.", "Committed the changes.",
-		"---", label(a), "", "Updated the docs.", "---",
-	].join("\n"));
+	const summary = app.current();
+	assert.equal(summary.title, "Ticket run summary");
+	const lines = summary.renderCustomEntries();
+	assert.deepEqual(plainLines(lines), [
+		rule, label(b), "", "Updated the files.", "", "Tests passed.", "---", "Committed the changes.",
+		rule, label(a), "", "Updated the docs. 日本語", rule,
+	]);
+	assert.equal(lines[0], summaryTheme.fg("borderAccent", rule));
+	assert.ok(lines[1].includes(summaryTheme.style(b, { fg: parseColor("#ff8ac9"), bold: true })
+		+ summaryTheme.style(` | Test ticket ${b}`, { fg: parseColor("#ffffff") })));
+	assert.ok(lines[5].includes("\x1b[38;2;168;168;168mTests passed."));
+
+	const light = summary.renderCustomEntries(80, testTheme("light"));
+	assert.ok(light[1].includes("\x1b[38;2;51;51;51m | Test ticket "));
+	assert.ok(light[5].includes("\x1b[38;2;94;94;94mTests passed."));
+
+	const narrow = summary.renderCustomEntries(12);
+	assert.ok(narrow.every((line) => visibleWidth(line) <= 12));
+	assert.ok(plainLines(narrow).includes("日本語"));
+	assert.equal(plainLines(narrow).filter((line) => line === "─".repeat(12)).length, 3);
 	assert.deepEqual(app.prompts, [`complete ticket ${b}`, `complete ticket ${a}`]);
 });
 
@@ -305,7 +329,16 @@ test("still shows the summary when the final reply has no text", async (t) => {
 	await first.finish({ content: [{ type: "thinking", thinking: "Private reasoning" }] });
 	await first.runFinished;
 
-	assert.equal(app.current().renderCustomEntries(), `---\n${label(a)}\n\n(No final assistant text.)\n---`);
+	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [rule, label(a), "", "(No final assistant text.)", rule]);
+});
+
+test("can still display a saved plain-text summary", async (t) => {
+	const app = harness(t);
+	const legacy = `---\n${label(a)}\n\n${defaultOutput}\n---`;
+	await app.origin.ctx.newSession({
+		setup: (session) => session.appendCustomEntry("tickets-commands.summary", legacy),
+	});
+	assert.deepEqual(plainLines(app.current().renderCustomEntries()), legacy.split("\n"));
 });
 
 test("persists each ticket run as a named, resumable session", async (t) => {
@@ -483,7 +516,7 @@ test("edits a foreign turn's pending selection and waits for the picker to close
 	await second.finish();
 	await first.runFinished;
 	assert.deepEqual(app.prompts, ["Ordinary turn", `complete ticket ${a}`, `complete ticket ${b}`]);
-	assert.deepEqual(app.summaries, [summaryBody(a, b)]);
+	assert.deepEqual(app.summaries, [summaryResults(a, b)]);
 });
 
 test("saving an empty pending queue does not run the highlighted ticket", async (t) => {
@@ -533,7 +566,7 @@ test("edits a ticket session's remaining queue and excludes the current ticket",
 	await second.finish();
 	await first.runFinished;
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`, `complete ticket ${d}`]);
-	assert.deepEqual(app.summaries, [summaryBody(a, d)]);
+	assert.deepEqual(app.summaries, [summaryResults(a, d)]);
 });
 
 test("adds another ticket during a single-ticket run", async (t) => {
@@ -628,7 +661,7 @@ test("the runner skips a ticket moved to done and keeps the remaining run order"
 	await third.finish();
 	await first.runFinished;
 	assert.deepEqual(app.prompts, [a, d, c].map((id) => `complete ticket ${id}`));
-	assert.deepEqual(app.summaries, [summaryBody(a, d, c)]);
+	assert.deepEqual(app.summaries, [summaryResults(a, d, c)]);
 });
 
 test("shows a one-ticket summary when every remaining ticket is already done", async (t) => {
@@ -643,7 +676,7 @@ test("shows a one-ticket summary when every remaining ticket is already done", a
 	await first.finish();
 	await first.runFinished;
 	assert.equal(app.current().title, "Ticket run summary");
-	assert.deepEqual(app.summaries, [summaryBody(a)]);
+	assert.deepEqual(app.summaries, [summaryResults(a)]);
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
 });
 
