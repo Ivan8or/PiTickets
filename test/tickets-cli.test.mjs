@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ const cli = fileURLToPath(new URL("../bin/tickets", import.meta.url));
 function board(t, env = process.env) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const runWithInput = (input, ...args) => spawnSync("sh", [cli, ...args], { cwd, env, encoding: "utf8", input });
 	return {
 		cwd,
 		write(status, filename, description) {
@@ -20,7 +21,8 @@ function board(t, env = process.env) {
 			writeFileSync(join(dir, filename), content);
 			return content;
 		},
-		run: (...args) => spawnSync("sh", [cli, ...args], { cwd, env, encoding: "utf8" }),
+		run: (...args) => runWithInput(undefined, ...args),
+		runWithInput,
 	};
 }
 
@@ -173,6 +175,58 @@ test("show treats duplicate full IDs as ambiguous", (t) => {
 	const duplicate = run("show", "61ba3e9d");
 	assert.equal(duplicate.status, 1);
 	assert.equal(duplicate.stderr, "ambiguous ticket '61ba3e9d'\n");
+});
+
+test("rm shows the full ID and description and deletes the confirmed ticket in any status", (t) => {
+	const { cwd, write, runWithInput } = board(t);
+	const notes = write("1-todo", "notes-a1b2c3d4.md", "Keep these notes");
+	const tickets = [
+		["1-todo", "a1b2c3d4-first-example.md", "a1b2c3d4", "First example"],
+		["2-active", "a1b2c3e4-second-example.md", "a1b2c3e", "Second example"],
+		["3-done", "deadbeef-third-example.md", "dead", "Third example"],
+	];
+	for (const [status, file, , description] of tickets) write(status, file, description);
+
+	for (const [index, [status, file, id, description]] of tickets.entries()) {
+		const removed = runWithInput(index === 0 ? "y\n" : "YES\n", "rm", id);
+		assert.equal(removed.status, 0, removed.stderr);
+		assert.equal(removed.stdout, `${file.slice(0, 8)} | ${description}\n`);
+		assert.equal(removed.stderr, "Remove this ticket? [y/N] ");
+		assert.equal(existsSync(join(cwd, ".tickets", status, file)), false);
+		for (const [otherStatus, otherFile] of tickets.slice(index + 1)) {
+			assert.equal(existsSync(join(cwd, ".tickets", otherStatus, otherFile)), true);
+		}
+	}
+	assert.equal(readFileSync(join(cwd, ".tickets", "1-todo", "notes-a1b2c3d4.md"), "utf8"), notes);
+});
+
+test("rm leaves the file in place without an affirmative answer", (t) => {
+	const { cwd, write, runWithInput } = board(t);
+	const file = "61ba3e9d-example.md";
+	const content = write("2-active", file, "Example ticket");
+	for (const input of ["n\n", "\n", "", "yes please\n"]) {
+		const removed = runWithInput(input, "rm", "61ba");
+		assert.equal(removed.status, 0, removed.stderr);
+		assert.equal(removed.stdout, "61ba3e9d | Example ticket\n");
+		assert.equal(removed.stderr, "Remove this ticket? [y/N] ");
+		assert.equal(readFileSync(join(cwd, ".tickets", "2-active", file), "utf8"), content);
+	}
+});
+
+test("rm rejects lookup and usage errors without deleting tickets", (t) => {
+	const { cwd, write, run, runWithInput } = board(t);
+	const first = write("1-todo", "61ba3e9d-first-example.md", "First example");
+	const second = write("3-done", "61be0000-second-example.md", "Second example");
+	for (const [args, status] of [
+		[["61b"], 1], [["deadbeef"], 1], [["61*"], 2], [[], 2], [["61ba3e9d", "61be0000"], 2],
+	]) {
+		const removed = runWithInput("y\n", "rm", ...args);
+		assert.equal(removed.status, status);
+		assert.equal(removed.stdout, "");
+		assert.equal(removed.stderr, run("show", ...args).stderr);
+	}
+	assert.equal(readFileSync(join(cwd, ".tickets", "1-todo", "61ba3e9d-first-example.md"), "utf8"), first);
+	assert.equal(readFileSync(join(cwd, ".tickets", "3-done", "61be0000-second-example.md"), "utf8"), second);
 });
 
 test("diff uses the same lookup errors as show", (t) => {

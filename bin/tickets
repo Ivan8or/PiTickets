@@ -11,6 +11,7 @@ usage() {
         '                Show up to 10 tickets per status unless --all is given.' \
         '                Optionally filter descriptions by a case-insensitive extended regex.' \
         '  show <id>     Print a ticket by its 8-digit hexadecimal ID or unique prefix.' \
+        '  rm <id>       Remove a ticket file by ID or unique prefix after confirmation.' \
         '  diff <id>     Show Git patches for commits linked to a ticket by ID or unique prefix.' \
         '                Page through patches with less in a terminal, if available.' \
         '  help          Show this help (default).' '' \
@@ -158,6 +159,19 @@ find_ticket() {
     fi
 }
 
+remove_ticket() {
+    find_ticket "$1" || return "$?"
+    id=$(ticket_id "$match") || return 1
+    description=$(ticket_description "$match") || return 1
+    printf '%s | %s\n' "$id" "$description" || return 1
+    printf 'Remove this ticket? [y/N] ' >&2 || return 1
+    IFS= read -r answer || return 0
+    case $answer in
+        [yY]|[yY][eE][sS]) rm -- "$match" ;;
+        *) return 0 ;;
+    esac
+}
+
 ticket_commits() (
     notes=$(git notes --ref=refs/notes/ticket list) || return "$?"
     newline='
@@ -232,7 +246,7 @@ case $subcommand in
         [ "${1-}" != -- ] || shift
         [ "$#" -le 1 ] || usage_error
         ;;
-    show|diff) [ "$#" -eq 1 ] || usage_error ;;
+    show|rm|diff) [ "$#" -eq 1 ] || usage_error ;;
     *) usage_error ;;
 esac
 
@@ -249,5 +263,6 @@ fi
 case $subcommand in
     list) list_board "$@" ;;
     show) find_ticket "$1" && cat "$match" ;;
+    rm) remove_ticket "$1" ;;
     diff) find_ticket "$1" && diff_ticket "$(ticket_id "$match")" ;;
 esac

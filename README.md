@@ -64,13 +64,18 @@ launch the standalone `tickets` CLI.
 
 ## Use the standalone CLI
 
-Run [`bin/tickets`](bin/tickets) with `init`, `list`, `show`, `diff`, or `help`.
+Run [`bin/tickets`](bin/tickets) with `init`, `list`, `show`, `rm`, `diff`, or `help`.
 The CLI works without Pi or the extension. The two interfaces share only the
 on-disk `.tickets` board format.
 
 `tickets show <id>` accepts a full ticket ID or a prefix that matches exactly
 one ticket across all statuses. If more than one ticket matches, it prints
 `ambiguous ticket '<prefix>'` and exits with status 1.
+
+`tickets rm <id>` uses the same lookup as `show`. It prints `id | description`
+with the full ticket ID, then asks for confirmation. Enter `y` or `yes` to delete
+the `.md` file. Other answers, an empty line, or end of input leave it in place.
+The command does not change Git notes.
 
 `tickets diff <id>` uses the same lookup as `show`. It prints the Git patches
 for commits whose notes in `refs/notes/ticket` contain the full ticket ID on a
