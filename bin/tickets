@@ -230,6 +230,7 @@ init_board() {
 
 subcommand=${1-help}
 [ "$#" -eq 0 ] || shift
+[ "$subcommand" != ls ] || subcommand=list
 case $subcommand in
     help)
         [ "$#" -eq 0 ] || usage_error

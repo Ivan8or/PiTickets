@@ -54,6 +54,9 @@ test("list and show use the leading ID, not a hex word in the title", (t) => {
 	write("1-todo", "project-notes-deadbeef.md", "Project notes");
 	const listed = run("list");
 	assert.equal(listed.status, 0, listed.stderr);
+	const shortListed = run("ls");
+	assert.equal(shortListed.status, 0, shortListed.stderr);
+	assert.equal(shortListed.stdout, listed.stdout);
 	assert.match(listed.stdout, /^todo \(1\):\n  61ba3e9d \| Rename the example$/m);
 	assert.doesNotMatch(listed.stdout, /Project notes/);
 
