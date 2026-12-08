@@ -28,7 +28,7 @@ be careful not to create a duplicate of an existing ticket; always check the tod
 
 
 ## committing code changes for a ticket
-if the ticket you are currently working on involves code changes, always git commit the changes after completing it and moving the ticket status to done.
+if the ticket you are currently working on involves code changes, always git commit all changes you made after completing the ticket and moving the ticket status to done.
 after making the git commit, add a git note in the 'tickets' namespace that specifies the ticket id associated with the commit. for multiple tickets include one ticket id per line.
 
 
