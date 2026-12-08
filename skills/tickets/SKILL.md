@@ -8,7 +8,7 @@ follow these instructions if the current project does not yet have a .tickets di
 1. create a .tickets directory in the root of the project
 2. create subdirectories 1-todo, 2-active, 3-done inside of .tickets
 3. ensure the project .gitconfig is set to copy git notes after rebases so they don't get erased
-4. ensure .tickets is in .gitignore
+4. ensure /.tickets/ is in .gitignore
 
 ## making a ticket
 criteria to warrant making a new ticket for some candidate task:
