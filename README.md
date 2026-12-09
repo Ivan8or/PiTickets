@@ -10,7 +10,8 @@ pi install .
 
 Start Pi in a project with a `.tickets` board, or run `/reload` in an existing
 session. The package provides the [tickets-commands](extensions/tickets-commands/index.ts)
-extension and the [tickets skill](skills/tickets/SKILL.md).
+extension and the [tickets skill](skills/tickets/SKILL.md). It also registers the
+standalone `tickets` command as described below.
 
 Type `/tickets` to open the todo picker, even while Pi is responding. Queued
 items appear first in run order, followed by other todo tickets in newest-first
@@ -67,6 +68,38 @@ launch the standalone `tickets` CLI.
 Run [`bin/tickets`](bin/tickets) with `init`, `list`, `show`, `rm`, `diff`, or `help`.
 The CLI works without Pi or the extension. The two interfaces share only the
 on-disk `.tickets` board format.
+
+### Automatic command registration
+
+On macOS and Linux (including WSL), the separate `tickets-path` helper creates
+`<agent-dir>/bin/tickets` when a Pi session starts or reloads. The default is
+`~/.pi/agent/bin/tickets`. It links directly to the bundled CLI; it does not
+copy or run it. The helper uses Pi's effective agent directory, including
+`--agent-dir` and `PI_CODING_AGENT_DIR` overrides.
+
+For access outside Pi, that directory must already be on your shell's PATH.
+For example, add `export PATH="$PATH:$HOME/.pi/agent/bin"` to your shell's startup
+configuration once. The helper does not edit shell configuration. Native
+Windows command registration is not supported; the CLI needs a POSIX shell.
+
+Repeated loads leave the same link alone. The helper never replaces another
+file, directory, or unrelated link, even a broken one; it reports a warning in
+Pi instead. Remove a conflicting link yourself only if you no longer need it.
+An extension-only installation without the bundled CLI still loads normally.
+
+Closing Pi leaves `tickets` available. Pi has no uninstall hook, so after
+uninstalling this package or Pi, remove the link manually:
+
+```sh
+rm "$HOME/.pi/agent/bin/tickets"
+```
+
+Use the corresponding path if you chose a custom agent directory. To stop
+registration while keeping the package installed, disable `tickets-path` with
+`pi config`, reload Pi, then remove the link. Otherwise the next session start
+or reload recreates it.
+
+### CLI commands
 
 `tickets show <id>` accepts a full ticket ID or a prefix that matches exactly
 one ticket across all statuses. If more than one ticket matches, it prints
