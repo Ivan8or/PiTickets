@@ -59,7 +59,7 @@ test("list and show use the leading ID, not a hex word in the title", (t) => {
 	const shortListed = run("ls");
 	assert.equal(shortListed.status, 0, shortListed.stderr);
 	assert.equal(shortListed.stdout, listed.stdout);
-	assert.match(listed.stdout, /^todo \(1\):\n  61ba3e9d \| Rename the example$/m);
+	assert.match(listed.stdout, /^todo \(1\):\n  61ba3e9d \| chore \| Rename the example$/m);
 	assert.doesNotMatch(listed.stdout, /Project notes/);
 
 	const shown = run("show", "61ba3e9d");
@@ -132,12 +132,12 @@ test("list counts only matching done tickets toward the limit", (t) => {
 
 	const exactlyTen = run("list", "--filter", "^match ([1-9]|10)$");
 	assert.equal(exactlyTen.status, 0, exactlyTen.stderr);
-	assert.equal((exactlyTen.stdout.match(/^  \d{8} \| Match /gm) ?? []).length, 10);
+	assert.equal((exactlyTen.stdout.match(/^  \d{8} \| chore \| Match /gm) ?? []).length, 10);
 	assert.doesNotMatch(exactlyTen.stdout, /\(and /);
 
 	const eleven = run("list", "--search", "^match ");
 	assert.equal(eleven.status, 0, eleven.stderr);
-	assert.equal((eleven.stdout.match(/^  \d{8} \| Match /gm) ?? []).length, 10);
+	assert.equal((eleven.stdout.match(/^  \d{8} \| chore \| Match /gm) ?? []).length, 10);
 	assert.match(eleven.stdout, /\n  \(and 1 more\)\ntodo \(0\):\n/);
 	assert.match(eleven.stdout, /^done \(11\):$/m);
 	assert.doesNotMatch(eleven.stdout, /Different description/);
@@ -154,10 +154,10 @@ test("list hides epic members and shows epics unless --epic selects one", (t) =>
 
 	const plain = run("list");
 	assert.equal(plain.status, 0, plain.stderr);
-	assert.match(plain.stdout, /^todo \(1\):\n  aaaaaaaa \| Run the launch$/m);
+	assert.match(plain.stdout, /^todo \(1\):\n  aaaaaaaa \| epic \| Run the launch$/m);
 	assert.match(plain.stdout, /^done \(2\):$/m);
-	assert.match(plain.stdout, /  eeeeeeee \| Other epic/);
-	assert.match(plain.stdout, /  dddddddd \| Unrelated work/);
+	assert.match(plain.stdout, /  eeeeeeee \| epic \| Other epic/);
+	assert.match(plain.stdout, /  dddddddd \| chore \| Unrelated work/);
 	assert.doesNotMatch(plain.stdout, /launch site|launch email|Other child/);
 	assert.doesNotMatch(plain.stdout, /^epic:$/m);
 
@@ -167,13 +167,13 @@ test("list hides epic members and shows epics unless --epic selects one", (t) =>
 		byName.stdout,
 		[
 			"epic:",
-			"  aaaaaaaa | Run the launch",
+			"  aaaaaaaa | epic | Run the launch",
 			"done (0):",
 			"  -",
 			"todo (1):",
-			"  bbbbbbbb | Build the launch site",
+			"  bbbbbbbb | chore | Build the launch site",
 			"active (1):",
-			"  cccccccc | Send the launch email",
+			"  cccccccc | chore | Send the launch email",
 			"",
 		].join("\n"),
 	);
@@ -205,7 +205,7 @@ test("list validates filter and epic arguments", (t) => {
 
 	const filtered = run("list", "--epic", "launch", "--filter", "^member$");
 	assert.equal(filtered.status, 0, filtered.stderr);
-	assert.match(filtered.stdout, /^epic:\n  aaaaaaaa \| Run the launch\ndone \(0\):\n  -\ntodo \(1\):\n  bbbbbbbb \| Member$/m);
+	assert.match(filtered.stdout, /^epic:\n  aaaaaaaa \| epic \| Run the launch\ndone \(0\):\n  -\ntodo \(1\):\n  bbbbbbbb \| chore \| Member$/m);
 });
 
 test("list rejects ambiguous epic titles", (t) => {

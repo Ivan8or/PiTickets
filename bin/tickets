@@ -134,6 +134,7 @@ list_status() (
     while IFS= read -r ticket; do
         [ -n "$ticket" ] || continue
         id=$(ticket_id "$ticket") || continue
+        type=$(ticket_type "$ticket") || return 1
         if [ -n "$epic_name" ]; then
             [ "$status_path/${ticket#./}" = "$epic_ticket" ] && continue
             is_epic_member "$ticket" || {
@@ -142,7 +143,6 @@ list_status() (
                 continue
             }
         else
-            type=$(ticket_type "$ticket") || return 1
             if [ "$type" != epic ] && ! is_no_epic "$ticket"; then
                 continue
             fi
@@ -163,7 +163,7 @@ list_status() (
             rows="$rows
 "
         fi
-        rows="${rows}  $id | $description"
+        rows="${rows}  $id | $type | $description"
     done <<EOF
 $tickets
 EOF
@@ -228,8 +228,9 @@ list_board() {
     if [ -n "$epic" ]; then
         find_epic "$epic" || return "$?"
         epic_id=$(ticket_id "$epic_ticket") || return 1
+        type=$(ticket_type "$epic_ticket") || return 1
         description=$(ticket_description "$epic_ticket") || return 1
-        printf 'epic:\n  %s | %s\n' "$epic_id" "$description"
+        printf 'epic:\n  %s | %s | %s\n' "$epic_id" "$type" "$description"
     fi
 
     for status_dir in $status_dirs; do
