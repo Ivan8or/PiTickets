@@ -1,6 +1,7 @@
 #!/bin/sh
 
 status_dirs='3-done 1-todo 2-active'
+type_width=8
 
 usage() {
     printf '%s\n' 'Usage: tickets [command]' '' 'Commands:' \
@@ -163,7 +164,7 @@ list_status() (
             rows="$rows
 "
         fi
-        rows="${rows}  $id | $type | $description"
+        rows="${rows}$(printf '  %s | %-*s | %s' "$id" "$type_width" "$type" "$description")"
     done <<EOF
 $tickets
 EOF
@@ -230,7 +231,7 @@ list_board() {
         epic_id=$(ticket_id "$epic_ticket") || return 1
         type=$(ticket_type "$epic_ticket") || return 1
         description=$(ticket_description "$epic_ticket") || return 1
-        printf 'epic:\n  %s | %s | %s\n' "$epic_id" "$type" "$description"
+        printf 'epic:\n  %s | %-*s | %s\n' "$epic_id" "$type_width" "$type" "$description"
     fi
 
     for status_dir in $status_dirs; do

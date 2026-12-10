@@ -7,6 +7,7 @@ import { Container, matchesKey, parseColor, Spacer, Text, truncateToWidth } from
 const ticketFilename = /^([\da-fA-F]{8})-[^\r\n]+\.md$/;
 const summaryType = "tickets-commands.summary";
 const summaryTitle = "Ticket run summary";
+const typeColumnWidth = 8;
 
 interface Ticket {
 	id: string;
@@ -117,7 +118,7 @@ function readHeader(content: string): TicketHeader {
 }
 
 function ticketLabel(id: string, header: TicketHeader): string {
-	return `${id} | ${header.type} | ${header.description}`;
+	return `${id} | ${header.type.padEnd(typeColumnWidth)} | ${header.description}`;
 }
 
 async function readTodo(board: string): Promise<Ticket[]> {
