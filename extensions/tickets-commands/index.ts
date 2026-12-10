@@ -17,6 +17,7 @@ interface Ticket {
 interface TicketHeader {
 	type: string;
 	description: string;
+	epic: string;
 }
 
 interface TicketResult extends Ticket {
@@ -106,10 +107,11 @@ function cleanHeaderValue(value: string): string {
 }
 
 function readHeader(content: string): TicketHeader {
-	const header: TicketHeader = { type: "", description: "" };
+	const header: TicketHeader = { type: "", description: "", epic: "" };
 	for (const line of content.split(/\r?\n/)) {
 		if (/^---\s*$/.test(line)) break;
 		if (line.startsWith("type:")) header.type = cleanHeaderValue(line.replace(/^type:[ \t]*/, ""));
+		else if (line.startsWith("epic:")) header.epic = cleanHeaderValue(line.replace(/^epic:[ \t]*/, "")).trim();
 		else if (line.startsWith("description:")) {
 			header.description = cleanHeaderValue(line.replace(/^description:[ \t]*/, ""));
 		}
@@ -118,7 +120,10 @@ function readHeader(content: string): TicketHeader {
 }
 
 function ticketLabel(id: string, header: TicketHeader): string {
-	return `${id} | ${header.type.padEnd(typeColumnWidth)} | ${header.description}`;
+	const description = header.epic && header.epic.toLowerCase() !== "n/a"
+		? `[${header.epic}] ${header.description}`
+		: header.description;
+	return `${id} | ${header.type.padEnd(typeColumnWidth)} | ${description}`;
 }
 
 async function readTodo(board: string): Promise<Ticket[]> {

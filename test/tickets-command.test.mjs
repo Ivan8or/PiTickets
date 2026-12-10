@@ -188,6 +188,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 				});
 				return {
 					press,
+					lines: () => component.render(80),
 					ids: () => rows().map(({ id }) => id),
 					selected: () => rows().filter(({ order }) => order).sort((x, y) => x.order - y.order).map(({ id }) => id),
 					toggle(id) {
@@ -244,6 +245,61 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	await first.runFinished;
 	assert.equal(app.current().title, "Ticket run summary");
 	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [rule, `${id} | ${typeColumn("chore")} | Rename the example`, "", defaultOutput, rule]);
+});
+
+test("prefixes epic descriptions in picker labels, ticket sessions, and summaries", async (t) => {
+	const app = harness(t, []);
+	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
+	const expected = [
+		{ id: b, label: `${b} | ${typeColumn("feature")} | [Launch Ready] Build the site` },
+		{ id: a, label: `${a} | ${typeColumn("epic")} | [Launch Ready] Run the launch` },
+	];
+	writeFileSync(join(todo, `${a}-example.md`),
+		"description: Run the launch\ntype: epic\nepic: Launch Ready\n---\n");
+	writeFileSync(join(todo, `${b}-example.md`),
+		"description: Build the site\ntype: feature\nepic: Launch Ready\n---\n");
+	assert.deepEqual(await resolveTicketIds(app.origin.ctx.cwd, [b, a]), expected);
+
+	const picker = await app.origin.pick();
+	for (const ticket of expected) {
+		assert.ok(picker.lines().some((line) => line.endsWith(ticket.label)));
+		picker.toggle(ticket.id);
+	}
+	await picker.close();
+	const first = await app.origin.switched;
+	assert.equal(first.title, expected[0].label);
+	await first.finish();
+	const second = await first.switched;
+	assert.equal(second.title, expected[1].label);
+	await second.finish();
+	await first.runFinished;
+	assert.deepEqual(app.summaries, [expected.map((ticket) => ({ ...ticket, output: defaultOutput }))]);
+	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [
+		rule, expected[0].label, "", defaultOutput, rule, expected[1].label, "", defaultOutput, rule,
+	]);
+});
+
+test("uses only sanitized nonempty epic headers other than n/a in labels", async (t) => {
+	const app = harness(t, []);
+	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
+	const cases = [
+		[undefined, ""], ["", ""], [" \t ", ""], [" n/A \t", ""],
+		[" Launch Ready \t", "[Launch Ready] "], ["Orphan group", "[Orphan group] "],
+		["\x1b[31mLaunch\x1b[0m\tReady\x07", "[Launch Ready] "],
+	];
+	const expected = cases.map(([epic, prefix], index) => {
+		const id = String(index + 1).padStart(8, "0");
+		writeFileSync(join(todo, `${id}-example.md`),
+			`description: Example\r\ntype: chore\r\n${epic === undefined ? "" : `epic: ${epic}\r\n`}---\r\nepic: Body only\r\n`);
+		return { id, label: `${id} | ${typeColumn("chore")} | ${prefix}Example` };
+	});
+	const picker = await app.origin.pick();
+	for (const ticket of expected) assert.ok(picker.lines().some((line) => line.endsWith(ticket.label)));
+	await picker.close("escape");
+
+	app.moveTicket(expected[0].id, "1-todo", "3-done");
+	app.moveTicket(expected[4].id, "1-todo", "2-active");
+	assert.deepEqual(await resolveTicketIds(app.origin.ctx.cwd, expected.map(({ id }) => id)), expected);
 });
 
 test("resolves explicit ticket prefixes across statuses in argument order", async (t) => {

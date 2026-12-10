@@ -94,13 +94,13 @@ test("list and show ignore filenames without a leading ID and title", (t) => {
 	}
 });
 
-test("list shows the ten newest tickets per status unless --all is given", (t) => {
+test("list includes epic members in the ten newest tickets per status unless --all is given", (t) => {
 	const { write, run } = board(t);
 	const statuses = [["3-done", 20], ["1-todo", 11], ["2-active", 12]];
 	for (const [status, count] of statuses) {
 		for (let n = 1; n <= count; n++) {
 			const id = `${status[0]}${String(n).padStart(7, "0")}`;
-			write(status, `${id}-example.md`, `Ticket ${n}`);
+			write(status, `${id}-example.md`, `Ticket ${n}`, { epic: n % 2 === 0 ? "Launch" : "n/a" });
 		}
 	}
 
@@ -114,6 +114,10 @@ test("list shows the ten newest tickets per status unless --all is given", (t) =
 		assert.equal(heading, `${status.slice(2)} (${count}):`);
 		assert.equal(rows.length, count);
 		assert.ok(rows.every((row) => row.startsWith(`  ${status[0]}`)));
+		for (let n = 1; n <= count; n++) {
+			const id = `${status[0]}${String(n).padStart(7, "0")}`;
+			assert.ok(rows.includes(`  ${id} | ${column("chore")} | ${n % 2 === 0 ? "[Launch] " : ""}Ticket ${n}`));
+		}
 		return [heading, ...rows.slice(0, 10), `  (and ${count - 10} more)`, ""].join("\n");
 	});
 
@@ -144,7 +148,7 @@ test("list counts only matching done tickets toward the limit", (t) => {
 	assert.doesNotMatch(eleven.stdout, /Different description/);
 });
 
-test("list hides epic members and shows epics unless --epic selects one", (t) => {
+test("list shows all tickets with epic prefixes unless --epic selects one", (t) => {
 	const { write, run } = board(t);
 	write("1-todo", "aaaaaaaa-launch-epic.md", "Run the launch", { type: "epic", epic: "Launch" });
 	write("1-todo", "bbbbbbbb-launch-site.md", "Build the launch site", { epic: "launch" });
@@ -155,12 +159,23 @@ test("list hides epic members and shows epics unless --epic selects one", (t) =>
 
 	const plain = run("list");
 	assert.equal(plain.status, 0, plain.stderr);
-	assert.match(plain.stdout, /^todo \(1\):\n  aaaaaaaa \| epic     \| Run the launch$/m);
-	assert.match(plain.stdout, /^done \(2\):$/m);
-	assert.match(plain.stdout, /  eeeeeeee \| epic     \| Other epic/);
-	assert.match(plain.stdout, /  dddddddd \| chore    \| Unrelated work/);
-	assert.doesNotMatch(plain.stdout, /launch site|launch email|Other child/);
+	assert.match(plain.stdout, /^todo \(2\):$/m);
+	assert.match(plain.stdout, /^done \(3\):$/m);
+	assert.match(plain.stdout, /^active \(1\):$/m);
+	for (const row of [
+		`  aaaaaaaa | ${column("epic")} | [Launch] Run the launch`,
+		`  bbbbbbbb | ${column("chore")} | [launch] Build the launch site`,
+		`  cccccccc | ${column("chore")} | [LAUNCH] Send the launch email`,
+		`  dddddddd | ${column("chore")} | Unrelated work`,
+		`  eeeeeeee | ${column("epic")} | [Other] Other epic`,
+		`  ffffffff | ${column("chore")} | [Other] Other child`,
+	]) assert.ok(plain.stdout.split("\n").includes(row));
 	assert.doesNotMatch(plain.stdout, /^epic:$/m);
+
+	const filtered = run("ls", "--filter", "^build the launch site$");
+	assert.equal(filtered.status, 0, filtered.stderr);
+	assert.match(filtered.stdout, /^todo \(1\):\n  bbbbbbbb \| chore    \| \[launch\] Build the launch site$/m);
+	assert.doesNotMatch(filtered.stdout, /Run the launch|Send the launch email|Other child/);
 
 	const byName = run("list", "--epic", "lAuNcH");
 	assert.equal(byName.status, 0, byName.stderr);
@@ -168,13 +183,13 @@ test("list hides epic members and shows epics unless --epic selects one", (t) =>
 		byName.stdout,
 		[
 			"epic:",
-			`  aaaaaaaa | ${column("epic")} | Run the launch`,
+			`  aaaaaaaa | ${column("epic")} | [Launch] Run the launch`,
 			"done (0):",
 			"  -",
 			"todo (1):",
-			`  bbbbbbbb | ${column("chore")} | Build the launch site`,
+			`  bbbbbbbb | ${column("chore")} | [launch] Build the launch site`,
 			"active (1):",
-			`  cccccccc | ${column("chore")} | Send the launch email`,
+			`  cccccccc | ${column("chore")} | [LAUNCH] Send the launch email`,
 			"",
 		].join("\n"),
 	);
@@ -182,6 +197,27 @@ test("list hides epic members and shows epics unless --epic selects one", (t) =>
 	const byId = run("list", "--epic", "aaaa");
 	assert.equal(byId.status, 0, byId.stderr);
 	assert.equal(byId.stdout, byName.stdout);
+});
+
+test("list prefixes only nonempty epic headers other than n/a", (t) => {
+	const { cwd, write, run } = board(t);
+	const cases = [
+		[undefined, ""], ["", ""], [" \t ", ""], [" n/A \t", ""],
+		[" Launch Ready \t", "[Launch Ready] "], ["Orphan group", "[Orphan group] "],
+	];
+	for (const [index, [epic]] of cases.entries()) {
+		const id = String(index + 1).padStart(8, "0");
+		write("1-todo", `${id}-example.md`, "Example");
+		writeFileSync(join(cwd, ".tickets", "1-todo", `${id}-example.md`),
+			`description: Example\r\ntype: chore\r\n${epic === undefined ? "" : `epic: ${epic}\r\n`}---\r\nepic: Body only\r\n`);
+	}
+	const listed = run("ls");
+	assert.equal(listed.status, 0, listed.stderr);
+	assert.match(listed.stdout, /^todo \(6\):$/m);
+	for (const [index, [, prefix]] of cases.entries()) {
+		const id = String(index + 1).padStart(8, "0");
+		assert.ok(listed.stdout.split("\n").includes(`  ${id} | ${column("chore")} | ${prefix}Example`));
+	}
 });
 
 test("list validates filter and epic arguments", (t) => {
@@ -206,7 +242,7 @@ test("list validates filter and epic arguments", (t) => {
 
 	const filtered = run("list", "--epic", "launch", "--filter", "^member$");
 	assert.equal(filtered.status, 0, filtered.stderr);
-	assert.match(filtered.stdout, /^epic:\n  aaaaaaaa \| epic     \| Run the launch\ndone \(0\):\n  -\ntodo \(1\):\n  bbbbbbbb \| chore    \| Member$/m);
+	assert.match(filtered.stdout, /^epic:\n  aaaaaaaa \| epic     \| \[Launch\] Run the launch\ndone \(0\):\n  -\ntodo \(1\):\n  bbbbbbbb \| chore    \| \[Launch\] Member$/m);
 });
 
 test("list rejects ambiguous epic titles", (t) => {

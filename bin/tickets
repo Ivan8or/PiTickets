@@ -13,7 +13,8 @@ usage() {
         '                Filter descriptions with --filter (or --search) using a' \
         '                case-insensitive extended regex.' \
         '                With --epic, show only that epic and its tickets.' \
-        '                Without --epic, hide tickets that belong to an epic.' \
+        '                Without --epic, show all tickets, including epic members.' \
+        '                Prefix descriptions with [epic name] when set.' \
         '  show <id>     Print a ticket by its 8-digit hexadecimal ID or unique prefix.' \
         '  rm <id>       Remove a ticket file by ID or unique prefix after confirmation.' \
         '  diff <id>     Show Git patches for commits linked to a ticket by ID or unique prefix.' \
@@ -59,6 +60,7 @@ ticket_description() {
 ticket_header_field() {
     awk -v key="$2" '
         function trim(s) {
+            sub(/\r$/, "", s)
             sub(/^[[:blank:]]+/, "", s)
             sub(/[[:blank:]]+$/, "", s)
             return s
@@ -79,10 +81,12 @@ ticket_epic() {
     ticket_header_field "$1" epic
 }
 
-is_no_epic() {
+ticket_list_description() {
     epic=$(ticket_epic "$1") || return
-    [ -n "$epic" ] || return 0
-    awk -v value="$epic" 'BEGIN { exit(tolower(value) != "n/a") }'
+    case $epic in
+        ''|[nN]/[aA]) printf '%s\n' "$2" ;;
+        *) printf '[%s] %s\n' "$epic" "$2" ;;
+    esac
 }
 
 is_epic_member() {
@@ -143,10 +147,6 @@ list_status() (
                 [ "$result" -eq 1 ] || return "$result"
                 continue
             }
-        else
-            if [ "$type" != epic ] && ! is_no_epic "$ticket"; then
-                continue
-            fi
         fi
         description=$(ticket_description "$ticket") || return 1
         if [ -n "$filter" ]; then
@@ -160,6 +160,7 @@ list_status() (
         if [ "$limit" -gt 0 ] && [ "$matched" -gt "$limit" ]; then
             continue
         fi
+        description=$(ticket_list_description "$ticket" "$description") || return 1
         if [ -n "$rows" ]; then
             rows="$rows
 "
@@ -231,6 +232,7 @@ list_board() {
         epic_id=$(ticket_id "$epic_ticket") || return 1
         type=$(ticket_type "$epic_ticket") || return 1
         description=$(ticket_description "$epic_ticket") || return 1
+        description=$(ticket_list_description "$epic_ticket" "$description") || return 1
         printf 'epic:\n  %s | %-*s | %s\n' "$epic_id" "$type_width" "$type" "$description"
     fi
 

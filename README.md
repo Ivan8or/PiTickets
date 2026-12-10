@@ -20,6 +20,10 @@ reads the nearest `.tickets` board in the current directory or its parents. It
 does not run the CLI. The picker shows up to 10 tickets at a time. The last line
 shows how many are hidden below.
 
+Rows use `id | type | description`. A nonempty `epic` header adds `[epic name]`
+before the description, except for `n/a` (case-insensitive). Epic tickets show
+their own epic name too. Session titles and summaries use the same labels.
+
 - **↑/↓** move the highlight; **Page Up/Down** scroll by a page.
 - **Space** toggles a ticket. Numbers show the run order and close up when you
   remove a ticket from the selection.
@@ -37,7 +41,7 @@ If a turn finishes while the picker is open, the queue waits for you to close it
 Interrupting the turn stops the queued work.
 
 With Pi's normal session persistence enabled, each ticket gets its own saved
-session titled `id | description` and the user message `complete ticket <id>`.
+session titled `id | type | description` and the user message `complete ticket <id>`.
 Find and reopen these sessions with `/resume`. The queue runs one ticket at a
 time, then opens a separate summary session, even if only one ticket ran. The
 summary lists each ticket's ID and description followed by its final assistant
@@ -100,6 +104,15 @@ registration while keeping the package installed, disable `tickets-path` with
 or reload recreates it.
 
 ### CLI commands
+
+`tickets list` (or `tickets ls`) includes all tickets, including epic children.
+It shows the 10 newest tickets per status; use `--all` to remove that limit.
+Descriptions start with `[epic name]` when the `epic` header is nonempty and not
+`n/a` (case-insensitive), including on epic tickets themselves.
+
+Use `--epic NAME|ID` to show only that epic and its tickets. Use `--filter PATTERN`
+(or `--search PATTERN`) to match original descriptions with a case-insensitive
+extended regex. The display prefix does not change what the filter matches.
 
 `tickets show <id>` accepts a full ticket ID or a prefix that matches exactly
 one ticket across all statuses. If more than one ticket matches, it prints
