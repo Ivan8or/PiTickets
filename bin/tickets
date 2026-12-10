@@ -5,11 +5,14 @@ status_dirs='3-done 1-todo 2-active'
 usage() {
     printf '%s\n' 'Usage: tickets [command]' '' 'Commands:' \
         '  init          Create a tickets board in the current directory.' \
-        '  list [--all] [--] [query]' \
+        '  list [--all] [--filter PATTERN] [--epic NAME|ID]' \
         '                List tickets by status, newest file creation time first.' \
         '                Use modification time if ls lacks creation-time sorting.' \
         '                Show up to 10 tickets per status unless --all is given.' \
-        '                Optionally filter descriptions by a case-insensitive extended regex.' \
+        '                Filter descriptions with --filter (or --search) using a' \
+        '                case-insensitive extended regex.' \
+        '                With --epic, show only that epic and its tickets.' \
+        '                Without --epic, hide tickets that belong to an epic.' \
         '  show <id>     Print a ticket by its 8-digit hexadecimal ID or unique prefix.' \
         '  rm <id>       Remove a ticket file by ID or unique prefix after confirmation.' \
         '  diff <id>     Show Git patches for commits linked to a ticket by ID or unique prefix.' \
@@ -50,6 +53,41 @@ ticket_description() {
             exit
         }
     ' "$1"
+}
+
+ticket_header_field() {
+    awk -v key="$2" '
+        function trim(s) {
+            sub(/^[[:blank:]]+/, "", s)
+            sub(/[[:blank:]]+$/, "", s)
+            return s
+        }
+        /^---[[:space:]]*$/ { exit }
+        index($0, key ":") == 1 {
+            print trim(substr($0, length(key) + 2))
+            exit
+        }
+    ' "$1"
+}
+
+ticket_type() {
+    ticket_header_field "$1" type
+}
+
+ticket_epic() {
+    ticket_header_field "$1" epic
+}
+
+is_no_epic() {
+    epic=$(ticket_epic "$1") || return
+    [ -n "$epic" ] || return 0
+    awk -v value="$epic" 'BEGIN { exit(tolower(value) != "n/a") }'
+}
+
+is_epic_member() {
+    epic=$(ticket_epic "$1") || return
+    [ -n "$epic" ] || return 1
+    awk -v value="$epic" -v wanted="$epic_name" 'BEGIN { exit(tolower(value) != tolower(wanted)) }'
 }
 
 is_ticket_id_prefix() {
@@ -96,9 +134,22 @@ list_status() (
     while IFS= read -r ticket; do
         [ -n "$ticket" ] || continue
         id=$(ticket_id "$ticket") || continue
+        if [ -n "$epic_name" ]; then
+            [ "$status_path/${ticket#./}" = "$epic_ticket" ] && continue
+            is_epic_member "$ticket" || {
+                result=$?
+                [ "$result" -eq 1 ] || return "$result"
+                continue
+            }
+        else
+            type=$(ticket_type "$ticket") || return 1
+            if [ "$type" != epic ] && ! is_no_epic "$ticket"; then
+                continue
+            fi
+        fi
         description=$(ticket_description "$ticket") || return 1
-        if [ "$#" -eq 1 ]; then
-            printf '%s\n' "$description" | grep -Eiq -e "$1" || {
+        if [ -n "$filter" ]; then
+            printf '%s\n' "$description" | grep -Eiq -e "$filter" || {
                 result=$?
                 [ "$result" -eq 1 ] || return "$result"
                 continue
@@ -127,14 +178,62 @@ EOF
     fi
 )
 
+find_epic() {
+    if is_ticket_id_prefix "$1"; then
+        find_ticket "$1" || return "$?"
+        type=$(ticket_type "$match") || return 1
+        if [ "$type" != epic ]; then
+            printf 'fatal: not an epic ticket: %s\n' "$1" >&2
+            return 1
+        fi
+        epic_ticket=$match
+        epic_name=$(ticket_epic "$epic_ticket") || return 1
+        if [ -z "$epic_name" ]; then
+            printf 'fatal: epic has no title: %s\n' "$1" >&2
+            return 1
+        fi
+        return 0
+    fi
+
+    epic_ticket=
+    epic_name=
+    for status_dir in $status_dirs; do
+        for ticket in "$board/$status_dir"/*.md; do
+            [ -f "$ticket" ] || continue
+            ticket_id "$ticket" >/dev/null || continue
+            [ "$(ticket_type "$ticket")" = epic ] || continue
+            value=$(ticket_epic "$ticket") || return 1
+            [ -n "$value" ] || continue
+            awk -v a="$value" -v b="$1" 'BEGIN { exit(tolower(a) != tolower(b)) }' || continue
+            if [ -n "$epic_ticket" ]; then
+                printf "ambiguous epic '%s'\n" "$1" >&2
+                return 1
+            fi
+            epic_ticket=$ticket
+            epic_name=$value
+        done
+    done
+    if [ -z "$epic_ticket" ]; then
+        printf 'fatal: epic not found: %s\n' "$1" >&2
+        return 1
+    fi
+}
+
 list_board() {
-    if [ "$#" -eq 1 ]; then
+    if [ -n "$filter" ]; then
         # Validate the pattern even if there are no tickets.
-        grep -Ei -e "$1" /dev/null || [ "$?" -eq 1 ] || return 2
+        grep -Ei -e "$filter" /dev/null || [ "$?" -eq 1 ] || return 2
+    fi
+
+    if [ -n "$epic" ]; then
+        find_epic "$epic" || return "$?"
+        epic_id=$(ticket_id "$epic_ticket") || return 1
+        description=$(ticket_description "$epic_ticket") || return 1
+        printf 'epic:\n  %s | %s\n' "$epic_id" "$description"
     fi
 
     for status_dir in $status_dirs; do
-        list_status "$board/$status_dir" "${status_dir#*-}" "$@" || return "$?"
+        list_status "$board/$status_dir" "${status_dir#*-}" || return "$?"
     done
 }
 
@@ -240,12 +339,36 @@ case $subcommand in
     init) [ "$#" -eq 0 ] || usage_error ;;
     list)
         limit=10
-        if [ "${1-}" = --all ]; then
-            limit=0
-            shift
-        fi
-        [ "${1-}" != -- ] || shift
-        [ "$#" -le 1 ] || usage_error
+        filter=
+        epic=
+        while [ "$#" -gt 0 ]; do
+            case $1 in
+                --all) limit=0; shift ;;
+                --filter|--search)
+                    [ "$#" -ge 2 ] || usage_error
+                    filter=$2
+                    shift 2
+                    ;;
+                --filter=*|--search=*)
+                    filter=${1#*=}
+                    shift
+                    ;;
+                --epic)
+                    [ "$#" -ge 2 ] || usage_error
+                    epic=$2
+                    shift 2
+                    ;;
+                --epic=*)
+                    epic=${1#*=}
+                    shift
+                    ;;
+                --)
+                    shift
+                    [ "$#" -eq 0 ] || usage_error
+                    ;;
+                *) usage_error ;;
+            esac
+        done
         ;;
     show|rm|diff) [ "$#" -eq 1 ] || usage_error ;;
     *) usage_error ;;
@@ -262,7 +385,7 @@ if ! find_board; then
 fi
 
 case $subcommand in
-    list) list_board "$@" ;;
+    list) list_board ;;
     show) find_ticket "$1" && cat "$match" ;;
     rm) remove_ticket "$1" ;;
     diff) find_ticket "$1" && diff_ticket "$(ticket_id "$match")" ;;

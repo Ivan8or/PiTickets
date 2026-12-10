@@ -14,10 +14,12 @@ function board(t, env = process.env) {
 	const runWithInput = (input, ...args) => spawnSync("sh", [cli, ...args], { cwd, env, encoding: "utf8", input });
 	return {
 		cwd,
-		write(status, filename, description) {
+		write(status, filename, description, fields = {}) {
 			const dir = join(cwd, ".tickets", status);
 			mkdirSync(dir, { recursive: true });
-			const content = `description: ${description}\ntype: chore\nparent: n/a\n---\n`;
+			const type = fields.type ?? "chore";
+			const epic = fields.epic ?? "n/a";
+			const content = `description: ${description}\ntype: ${type}\nepic: ${epic}\n---\n`;
 			writeFileSync(join(dir, filename), content);
 			return content;
 		},
@@ -128,17 +130,92 @@ test("list counts only matching done tickets toward the limit", (t) => {
 	write("3-done", "ffffffff-other.md", "Different description");
 	write("3-done", "notes.md", "Match 1");
 
-	const exactlyTen = run("list", "^match ([1-9]|10)$");
+	const exactlyTen = run("list", "--filter", "^match ([1-9]|10)$");
 	assert.equal(exactlyTen.status, 0, exactlyTen.stderr);
 	assert.equal((exactlyTen.stdout.match(/^  \d{8} \| Match /gm) ?? []).length, 10);
 	assert.doesNotMatch(exactlyTen.stdout, /\(and /);
 
-	const eleven = run("list", "^match ");
+	const eleven = run("list", "--search", "^match ");
 	assert.equal(eleven.status, 0, eleven.stderr);
 	assert.equal((eleven.stdout.match(/^  \d{8} \| Match /gm) ?? []).length, 10);
 	assert.match(eleven.stdout, /\n  \(and 1 more\)\ntodo \(0\):\n/);
 	assert.match(eleven.stdout, /^done \(11\):$/m);
 	assert.doesNotMatch(eleven.stdout, /Different description/);
+});
+
+test("list hides epic members and shows epics unless --epic selects one", (t) => {
+	const { write, run } = board(t);
+	write("1-todo", "aaaaaaaa-launch-epic.md", "Run the launch", { type: "epic", epic: "Launch" });
+	write("1-todo", "bbbbbbbb-launch-site.md", "Build the launch site", { epic: "launch" });
+	write("2-active", "cccccccc-launch-email.md", "Send the launch email", { epic: "LAUNCH" });
+	write("3-done", "dddddddd-other.md", "Unrelated work");
+	write("3-done", "eeeeeeee-other-epic.md", "Other epic", { type: "epic", epic: "Other" });
+	write("3-done", "ffffffff-other-child.md", "Other child", { epic: "Other" });
+
+	const plain = run("list");
+	assert.equal(plain.status, 0, plain.stderr);
+	assert.match(plain.stdout, /^todo \(1\):\n  aaaaaaaa \| Run the launch$/m);
+	assert.match(plain.stdout, /^done \(2\):$/m);
+	assert.match(plain.stdout, /  eeeeeeee \| Other epic/);
+	assert.match(plain.stdout, /  dddddddd \| Unrelated work/);
+	assert.doesNotMatch(plain.stdout, /launch site|launch email|Other child/);
+	assert.doesNotMatch(plain.stdout, /^epic:$/m);
+
+	const byName = run("list", "--epic", "lAuNcH");
+	assert.equal(byName.status, 0, byName.stderr);
+	assert.equal(
+		byName.stdout,
+		[
+			"epic:",
+			"  aaaaaaaa | Run the launch",
+			"done (0):",
+			"  -",
+			"todo (1):",
+			"  bbbbbbbb | Build the launch site",
+			"active (1):",
+			"  cccccccc | Send the launch email",
+			"",
+		].join("\n"),
+	);
+
+	const byId = run("list", "--epic", "aaaa");
+	assert.equal(byId.status, 0, byId.stderr);
+	assert.equal(byId.stdout, byName.stdout);
+});
+
+test("list validates filter and epic arguments", (t) => {
+	const { write, run } = board(t);
+	write("1-todo", "aaaaaaaa-launch-epic.md", "Run the launch", { type: "epic", epic: "Launch" });
+	write("1-todo", "bbbbbbbb-child.md", "Member", { epic: "Launch" });
+	write("1-todo", "cccccccc-plain.md", "Plain");
+
+	const missing = run("list", "--epic", "Missing");
+	assert.equal(missing.status, 1);
+	assert.equal(missing.stderr, "fatal: epic not found: Missing\n");
+
+	const notEpic = run("list", "--epic", "bbbbbbbb");
+	assert.equal(notEpic.status, 1);
+	assert.equal(notEpic.stderr, "fatal: not an epic ticket: bbbbbbbb\n");
+
+	for (const args of [["--filter"], ["--epic"], ["member"]]) {
+		const invalid = run("list", ...args);
+		assert.equal(invalid.status, 2);
+		assert.match(invalid.stderr, /^Usage:/);
+	}
+
+	const filtered = run("list", "--epic", "launch", "--filter", "^member$");
+	assert.equal(filtered.status, 0, filtered.stderr);
+	assert.match(filtered.stdout, /^epic:\n  aaaaaaaa \| Run the launch\ndone \(0\):\n  -\ntodo \(1\):\n  bbbbbbbb \| Member$/m);
+});
+
+test("list rejects ambiguous epic titles", (t) => {
+	const { write, run } = board(t);
+	write("1-todo", "aaaaaaaa-first-epic.md", "First epic", { type: "epic", epic: "Shared" });
+	write("2-active", "bbbbbbbb-second-epic.md", "Second epic", { type: "epic", epic: "shared" });
+	const ambiguous = run("list", "--epic", "SHARED");
+	assert.equal(ambiguous.status, 1);
+	assert.equal(ambiguous.stdout, "");
+	assert.equal(ambiguous.stderr, "ambiguous epic 'SHARED'\n");
 });
 
 test("show resolves unique ID prefixes and rejects ambiguous ones across statuses", (t) => {
