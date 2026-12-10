@@ -27,7 +27,7 @@ const {
 } = await import(pathToFileURL(join(installation, "extensions", "tickets-commands", "index.ts")));
 
 const [a, b, c, d] = ["00000001", "00000002", "00000003", "00000004"];
-const label = (id) => `${id} | Test ticket ${id}`;
+const label = (id) => `${id} | chore | Test ticket ${id}`;
 const defaultOutput = "Finished the test ticket.";
 const summaryResults = (...ids) => ids.map((id) => ({ id, label: label(id), output: defaultOutput }));
 const testTheme = (appearance) => new Theme(
@@ -51,7 +51,7 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 	for (const dir of ["1-todo", "2-active", "3-done"]) mkdirSync(join(board, dir), { recursive: true });
 	const path = (dir, id, name = "example") => join(board, dir, `${id}-${name}.md`);
 	const addTicket = (id, name = "example", description = `Test ticket ${id}`) => {
-		writeFileSync(path("1-todo", id, name), `description: ${description}\n---\n`);
+		writeFileSync(path("1-todo", id, name), `type: chore\ndescription: ${description}\n---\n`);
 	};
 	const moveTicket = (id, from, to, newName) => renameSync(path(from, id), path(to, id, newName));
 	ids.forEach((id) => addTicket(id));
@@ -237,12 +237,12 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	assert.deepEqual(picker.ids(), [id]);
 	await picker.close();
 	const first = await app.origin.switched;
-	assert.equal(first.title, `${id} | Rename the example`);
+	assert.equal(first.title, `${id} | chore | Rename the example`);
 	assert.deepEqual(app.prompts, [`complete ticket ${id}`]);
 	await first.finish();
 	await first.runFinished;
 	assert.equal(app.current().title, "Ticket run summary");
-	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [rule, `${id} | Rename the example`, "", defaultOutput, rule]);
+	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [rule, `${id} | chore | Rename the example`, "", defaultOutput, rule]);
 });
 
 test("resolves explicit ticket prefixes across statuses in argument order", async (t) => {
@@ -308,11 +308,11 @@ test("renders styled ticket headers, borders, and final assistant text in run or
 	]);
 	assert.equal(lines[0], summaryTheme.fg("borderAccent", rule));
 	assert.ok(lines[1].includes(summaryTheme.style(b, { fg: parseColor("#ff8ac9"), bold: true })
-		+ summaryTheme.style(` | Test ticket ${b}`, { fg: parseColor("#ffffff") })));
+		+ summaryTheme.style(` | chore | Test ticket ${b}`, { fg: parseColor("#ffffff") })));
 	assert.ok(lines[5].includes("\x1b[38;2;168;168;168mTests passed."));
 
 	const light = summary.renderCustomEntries(80, testTheme("light"));
-	assert.ok(light[1].includes("\x1b[38;2;51;51;51m | Test ticket "));
+	assert.ok(light[1].includes("\x1b[38;2;51;51;51m | chore | Test ticket "));
 	assert.ok(light[5].includes("\x1b[38;2;94;94;94mTests passed."));
 
 	const narrow = summary.renderCustomEntries(12);

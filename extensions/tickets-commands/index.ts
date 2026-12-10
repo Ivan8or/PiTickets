@@ -13,6 +13,11 @@ interface Ticket {
 	label: string;
 }
 
+interface TicketHeader {
+	type: string;
+	description: string;
+}
+
 interface TicketResult extends Ticket {
 	output: string;
 }
@@ -95,23 +100,32 @@ async function* ticketFiles(board: string, status: "1-todo" | "3-done") {
 	}
 }
 
-function readDescription(content: string): string {
+function cleanHeaderValue(value: string): string {
+	return stripVTControlCharacters(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+}
+
+function readHeader(content: string): TicketHeader {
+	const header: TicketHeader = { type: "", description: "" };
 	for (const line of content.split(/\r?\n/)) {
 		if (/^---\s*$/.test(line)) break;
-		if (line.startsWith("description:")) {
-			const description = line.replace(/^description:[ \t]*/, "");
-			return stripVTControlCharacters(description).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+		if (line.startsWith("type:")) header.type = cleanHeaderValue(line.replace(/^type:[ \t]*/, ""));
+		else if (line.startsWith("description:")) {
+			header.description = cleanHeaderValue(line.replace(/^description:[ \t]*/, ""));
 		}
 	}
-	return "";
+	return header;
+}
+
+function ticketLabel(id: string, header: TicketHeader): string {
+	return `${id} | ${header.type} | ${header.description}`;
 }
 
 async function readTodo(board: string): Promise<Ticket[]> {
 	const todo: (Ticket & { filename: string; created: number })[] = [];
 	for await (const { id, path, filename, created } of ticketFiles(board, "1-todo")) {
 		try {
-			const description = readDescription(await readFile(path, "utf8"));
-			todo.push({ id, label: `${id} | ${description}`, filename, created });
+			const header = readHeader(await readFile(path, "utf8"));
+			todo.push({ id, label: ticketLabel(id, header), filename, created });
 		} catch (error) {
 			// A ticket can move between statuses while the board is being read.
 			if (!isMissingPath(error)) throw error;
@@ -147,7 +161,7 @@ export async function resolveTicketIds(cwd: string, prefixes: string[]): Promise
 		if (matches.length > 1) throw new Error(`ambiguous ticket '${prefix}'`);
 		if (matches.length === 0) throw new Error(`fatal: ticket not found: ${prefix}`);
 		const { id, path } = matches[0];
-		tickets.push({ id, label: `${id} | ${readDescription(await readFile(path, "utf8"))}` });
+		tickets.push({ id, label: ticketLabel(id, readHeader(await readFile(path, "utf8"))) });
 	}
 	return tickets;
 }
