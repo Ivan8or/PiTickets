@@ -87,7 +87,7 @@ the header is designed to be machine parseable, perfect for the `head` command f
 
 $description is a single sentence that explains what the ticket aims to do. write it with `grep`pability in mind.
 $type is one of "feature", "bug", "chore", "research", "docs", "epic"
-$epic is the title of the epic the ticket falls under. epic tickets will use their own epic title in this field.
+$epic is the name of the epic the ticket falls under. epic tickets will use their own epic title in this field. the name should be 1 to 3 words, very short, and space separated.
 
 #### epic tickets
 epic tickets are designed specifically to be the parent of multiple tickets.
