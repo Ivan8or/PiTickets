@@ -25,11 +25,16 @@ before the description, except for `n/a` (case-insensitive). Epic tickets show
 their own epic name too. Session titles and summaries use the same labels.
 
 - **↑/↓** move the highlight; **Page Up/Down** scroll by a page.
-- **Space** toggles a ticket. Numbers show the run order and close up when you
-  remove a ticket from the selection.
-- **Enter** saves the numbered selection. When starting a new queue, it uses
-  the highlighted ticket if nothing is selected. When editing an existing
-  queue, deselect everything to clear it. **Esc** discards selection changes.
+- **Space** toggles a normal ticket. Numbers show the run order and close up
+  when you remove a ticket from the selection.
+- **Enter** or **Space** on an epic opens a separate scroll view of its child
+  todo tickets, newest first, without selecting the epic. **Esc** returns to
+  the top-level list and restores its highlight and scroll position. Selections
+  keep the same run order across both views.
+- **Enter** on a normal ticket saves the numbered selection. When starting a
+  new queue, it uses the highlighted ticket if nothing is selected. When editing
+  an existing queue, deselect everything to clear it. **Esc** at the top level
+  discards all selection changes.
 
 Tickets marked done are removed from the queue when you open the picker or
 before the runner starts the next ticket.

@@ -12,6 +12,9 @@ const typeColumnWidth = 8;
 interface Ticket {
 	id: string;
 	label: string;
+	header?: TicketHeader;
+	filename?: string;
+	created?: number;
 }
 
 interface TicketHeader {
@@ -135,18 +138,26 @@ function ticketLabel(id: string, header: TicketHeader): string {
 	return `${id} | ${header.type.padEnd(typeColumnWidth)} | ${description}`;
 }
 
+function newestFirst(a: Ticket, b: Ticket): number {
+	return (b.created ?? 0) - (a.created ?? 0) || (a.filename ?? a.id).localeCompare(b.filename ?? b.id);
+}
+
+function isEpic(ticket: Ticket): boolean {
+	return ticket.header?.type.trim().toLowerCase() === "epic";
+}
+
 async function readTodo(board: string): Promise<Ticket[]> {
-	const todo: (Ticket & { filename: string; created: number })[] = [];
+	const todo: Ticket[] = [];
 	for await (const { id, path, filename, created } of ticketFiles(board, "1-todo")) {
 		try {
 			const header = readHeader(await readFile(path, "utf8"));
-			todo.push({ id, label: ticketLabel(id, header), filename, created });
+			todo.push({ id, label: ticketLabel(id, header), header, filename, created });
 		} catch (error) {
 			// A ticket can move between statuses while the board is being read.
 			if (!isMissingPath(error)) throw error;
 		}
 	}
-	return todo.sort((a, b) => b.created - a.created || a.filename.localeCompare(b.filename));
+	return todo.sort(newestFirst);
 }
 
 export async function resolveTicketIds(cwd: string, prefixes: string[]): Promise<Ticket[]> {
@@ -226,50 +237,77 @@ function pickTickets(
 	const title = editing ? "Ticket queue" : "Todo tickets";
 	const action = editing || !ctx.isIdle() ? "save" : "run";
 	return ctx.ui.custom<Ticket[] | undefined>((tui, theme, keys, done) => {
-		let cursor = 0;
-		let offset = 0;
-		const selected = Array.from({ length: selectedCount }, (_, index) => index);
+		const root = { title, tickets, cursor: 0, offset: 0 };
+		let view = root;
+		// Keep one selection order across both views, but never select an epic row.
+		const selected = tickets.slice(0, selectedCount).filter((ticket) => !isEpic(ticket));
 		// Leave room for the picker header, controls, hidden count, and Pi's own UI.
-		const pageSize = () => Math.max(1, Math.min(10, tickets.length, tui.terminal.rows - 9));
+		const pageSize = () => Math.max(1, Math.min(10, view.tickets.length, tui.terminal.rows - 9));
 
 		return {
 			capturesViewportInput: true,
 			invalidate() {},
 			render(width) {
 				const limit = pageSize();
-				offset = Math.max(0, Math.min(offset, cursor, tickets.length - limit));
-				offset = Math.max(offset, cursor - limit + 1);
-				const end = offset + limit;
+				const count = view.tickets.length;
+				view.offset = Math.max(0, Math.min(view.offset, view.cursor, count - limit));
+				view.offset = Math.max(view.offset, view.cursor - limit + 1);
+				const end = Math.min(count, view.offset + limit);
 				const lines = [
-					theme.fg("accent", `${title} (${cursor + 1}/${tickets.length}) · ${selected.length} selected`),
+					theme.fg("accent", `${view.title} (${count ? view.cursor + 1 : 0}/${count}) · ${selected.length} selected`),
 				];
-				for (let i = offset; i < end; i++) {
-					const order = selected.indexOf(i) + 1;
-					const row = `${i === cursor ? "> " : "  "}[${order || " "}] ${tickets[i].label}`;
-					lines.push(i === cursor ? theme.fg("accent", row) : row);
+				if (!count) lines.push(theme.fg("muted", "No child todo tickets."));
+				for (let i = view.offset; i < end; i++) {
+					const ticket = view.tickets[i];
+					const order = selected.findIndex(({ id }) => id === ticket.id) + 1;
+					const row = `${i === view.cursor ? "> " : "  "}[${order || " "}] ${ticket.label}`;
+					lines.push(i === view.cursor ? theme.fg("accent", row) : row);
 				}
-				lines.push(theme.fg("dim", `↑/↓ move · Space toggle · Enter ${action} · Esc cancel`));
-				const hiddenBelow = tickets.length - end;
+				const controls = view === root
+					? `↑/↓ move · Space toggle/open · Enter ${action}/open · Esc cancel`
+					: `↑/↓ move · Space toggle · Enter ${action} · Esc back`;
+				lines.push(theme.fg("dim", controls));
+				const hiddenBelow = count - end;
 				lines.push(theme.fg("dim", `${hiddenBelow} ticket${hiddenBelow === 1 ? "" : "s"} hidden below`));
 				return lines.map((line) => truncateToWidth(line, width));
 			},
 			handleInput(data) {
-				if (keys.matches(data, "tui.select.cancel")) return done(undefined);
-				if (keys.matches(data, "tui.select.confirm")) {
-					return done((editing || selected.length ? selected : [cursor]).map((index) => tickets[index]));
+				if (keys.matches(data, "tui.select.cancel")) {
+					if (view === root) return done(undefined);
+					view = root;
+					tui.requestRender();
+					return;
 				}
-				if (matchesKey(data, "space")) {
-					const index = selected.indexOf(cursor);
-					if (index === -1) selected.push(cursor);
-					else selected.splice(index, 1);
-				} else if (keys.matches(data, "tui.select.up")) cursor--;
-				else if (keys.matches(data, "tui.select.down")) cursor++;
-				else if (keys.matches(data, "tui.select.pageUp")) cursor -= pageSize();
-				else if (keys.matches(data, "tui.select.pageDown")) cursor += pageSize();
-				else if (matchesKey(data, "home")) cursor = 0;
-				else if (matchesKey(data, "end")) cursor = tickets.length - 1;
+				const confirm = keys.matches(data, "tui.select.confirm");
+				if (confirm || matchesKey(data, "space")) {
+					const ticket = view.tickets[view.cursor];
+					if (ticket && isEpic(ticket)) {
+						const epic = ticket.header?.epic;
+						view = {
+							title: `${title} › ${epic || ticket.id}`,
+							tickets: tickets.filter((child) =>
+								!isEpic(child) && epic && epic.toLowerCase() !== "n/a" && child.header?.epic === epic,
+							).sort(newestFirst),
+							cursor: 0,
+							offset: 0,
+						};
+					} else if (confirm) {
+						if (editing || selected.length) return done(selected);
+						if (ticket) return done([ticket]);
+						return;
+					} else if (ticket) {
+						const index = selected.findIndex(({ id }) => id === ticket.id);
+						if (index === -1) selected.push(ticket);
+						else selected.splice(index, 1);
+					}
+				} else if (keys.matches(data, "tui.select.up")) view.cursor--;
+				else if (keys.matches(data, "tui.select.down")) view.cursor++;
+				else if (keys.matches(data, "tui.select.pageUp")) view.cursor -= pageSize();
+				else if (keys.matches(data, "tui.select.pageDown")) view.cursor += pageSize();
+				else if (matchesKey(data, "home")) view.cursor = 0;
+				else if (matchesKey(data, "end")) view.cursor = view.tickets.length - 1;
 				else return;
-				cursor = Math.max(0, Math.min(cursor, tickets.length - 1));
+				view.cursor = Math.max(0, Math.min(view.cursor, view.tickets.length - 1));
 				tui.requestRender();
 			},
 		};
