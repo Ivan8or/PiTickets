@@ -2,7 +2,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { DynamicBorder, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { Container, matchesKey, parseColor, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Container, matchesKey, parseColor, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const ticketFilename = /^([\da-fA-F]{8})-[^\r\n]+\.md$/;
 const summaryType = "tickets-commands.summary";
@@ -22,6 +22,7 @@ interface TicketHeader {
 
 interface TicketResult extends Ticket {
 	output: string;
+	durationSeconds?: number; // Older sessions stored summaries without timings.
 }
 
 interface TicketQueue {
@@ -117,6 +118,14 @@ function readHeader(content: string): TicketHeader {
 		}
 	}
 	return header;
+}
+
+export function formatDuration(totalSeconds: number): string {
+	const seconds = Math.max(0, Math.round(totalSeconds));
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor((seconds % 3600) / 60);
+	const unit = (value: number, name: string) => `${value} ${value === 1 ? name : `${name}s`}`;
+	return `${unit(hours, "hour")} ${unit(minutes, "minute")} ${unit(seconds % 60, "second")}`;
 }
 
 function ticketLabel(id: string, header: TicketHeader): string {
@@ -358,9 +367,11 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 							);
 							return;
 						}
+						const started = performance.now();
 						await replacement.sendUserMessage(`complete ticket ${ticket.id}`);
 						await replacement.waitForIdle();
 						if (next.closed) return;
+						const durationSeconds = Math.round((performance.now() - started) / 1000);
 						const reply = replacement.sessionManager.getBranch().findLast(
 							(entry) => entry.type === "message" && entry.message.role === "assistant",
 						);
@@ -380,7 +391,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 							.replace(/\r\n?/g, "\n")
 							.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "")
 							.trimEnd();
-						completed.push({ id: ticket.id, label: ticket.label, output });
+						completed.push({ id: ticket.id, label: ticket.label, output, durationSeconds });
 						await runQueue(replacement, next, completed);
 					} catch (error) {
 						if (!next.closed) {
@@ -458,11 +469,30 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 			const gray = parseColor(light ? "#5e5e5e" : "#a8a8a8");
 			const summary = new Container();
 			const border = new DynamicBorder((line) => theme.fg("borderAccent", line));
+			const totalSeconds = results.reduce((total, result) => total + (result.durationSeconds ?? 0), 0);
+			summary.addChild(new Text(theme.style(`Total time: ${formatDuration(totalSeconds)}`, { fg: gray }), 1, 0));
 			summary.addChild(border);
-			for (const { id, label, output } of results) {
-				const header = theme.style(id, { fg: pink, bold: true })
-					+ theme.style(label.slice(id.length), { fg: descriptionColor });
-				summary.addChild(new Text(header, 1, 0));
+			for (const { id, label, output, durationSeconds } of results) {
+				const time = theme.style(formatDuration(durationSeconds ?? 0), { fg: gray });
+				summary.addChild({
+					invalidate() {},
+					render(width: number) {
+						const header = theme.style(id, { fg: pink, bold: true })
+							+ theme.style(label.slice(id.length), { fg: descriptionColor });
+						const inner = Math.max(1, width - 2);
+						const headerWidth = visibleWidth(header);
+						const timeWidth = visibleWidth(time);
+						// Keep the ticket description readable by moving the timing to its own
+						// right-aligned line when the header leaves no room for both.
+						if (headerWidth + 2 + timeWidth > inner) {
+							const lines = [` ${truncateToWidth(header, inner, "")} `];
+							if (timeWidth <= inner) lines.push(`${" ".repeat(Math.max(0, width - 1 - timeWidth))}${time} `);
+							return lines;
+						}
+						const padding = " ".repeat(inner - headerWidth - timeWidth);
+						return [` ${header}${padding}${time} `];
+					},
+				});
 				summary.addChild(new Spacer(1));
 				summary.addChild(new Text(theme.style(output || "(No final assistant text.)", { fg: gray }), 1, 0));
 				summary.addChild(border);

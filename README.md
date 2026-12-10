@@ -45,7 +45,8 @@ session titled `id | type | description` and the user message `complete ticket <
 Find and reopen these sessions with `/resume`. The queue runs one ticket at a
 time, then opens a separate summary session, even if only one ticket ran. The
 summary lists each ticket's ID and description followed by its final assistant
-reply, in run order. It does not ask the model to write a new report or verify
+reply, in run order. It also shows the total time spent at the top and the time
+each ticket took next to its title. It does not ask the model to write a new report or verify
 or change board status. If you abort a run or the turn does not finish normally,
 the queue stops in that ticket's session.
 

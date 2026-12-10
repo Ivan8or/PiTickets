@@ -36,7 +36,12 @@ const testTheme = (appearance) => new Theme(
 	{ selectedBg: "" }, "truecolor", { appearance },
 );
 const summaryTheme = testTheme("dark");
-const plainLines = (lines) => lines.map((line) => stripVTControlCharacters(line).trim());
+const plainLines = (lines) => lines.flatMap((line) => {
+	const text = stripVTControlCharacters(line).trim();
+	const plain = text.replace(/\s*\d+ hours? \d+ minutes? \d+ seconds?$/, "");
+	// Rows that only hold a right-aligned duration add no readable content.
+	return plain !== text && plain === "" ? [] : [plain];
+});
 const rule = "─".repeat(80);
 const keys = { down: "\x1b[B", home: "\x1b[H", end: "\x1b[F", space: " ", enter: "\r", escape: "\x1b" };
 let nextSessionId = 0;
@@ -109,7 +114,10 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 				await setup({
 					appendSessionInfo: (name) => replacementManager.appendSessionInfo(name),
 					appendCustomEntry: (type, data) => {
-						summaries.push(data);
+						const normalized = Array.isArray(data)
+							? data.map(({ id, label, output }) => ({ id, label, output }))
+							: data;
+						summaries.push(normalized);
 						replacementManager.appendCustomEntry(type, data);
 					},
 				});
@@ -244,7 +252,7 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	await first.finish();
 	await first.runFinished;
 	assert.equal(app.current().title, "Ticket run summary");
-	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [rule, `${id} | ${typeColumn("chore")} | Rename the example`, "", defaultOutput, rule]);
+	assert.deepEqual(plainLines(app.current().renderCustomEntries()), ["Total time:", rule, `${id} | ${typeColumn("chore")} | Rename the example`, "", defaultOutput, rule]);
 });
 
 test("prefixes epic descriptions in picker labels, ticket sessions, and summaries", async (t) => {
@@ -275,7 +283,7 @@ test("prefixes epic descriptions in picker labels, ticket sessions, and summarie
 	await first.runFinished;
 	assert.deepEqual(app.summaries, [expected.map((ticket) => ({ ...ticket, output: defaultOutput }))]);
 	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [
-		rule, expected[0].label, "", defaultOutput, rule, expected[1].label, "", defaultOutput, rule,
+		"Total time:", rule, expected[0].label, "", defaultOutput, rule, expected[1].label, "", defaultOutput, rule,
 	]);
 });
 
@@ -360,23 +368,49 @@ test("renders styled ticket headers, borders, and final assistant text in run or
 	assert.equal(summary.title, "Ticket run summary");
 	const lines = summary.renderCustomEntries();
 	assert.deepEqual(plainLines(lines), [
-		rule, label(b), "", "Updated the files.", "", "Tests passed.", "---", "Committed the changes.",
+		"Total time:", rule, label(b), "", "Updated the files.", "", "Tests passed.", "---", "Committed the changes.",
 		rule, label(a), "", "Updated the docs. 日本語", rule,
 	]);
-	assert.equal(lines[0], summaryTheme.fg("borderAccent", rule));
-	assert.ok(lines[1].includes(summaryTheme.style(b, { fg: parseColor("#ff8ac9"), bold: true })
+	assert.equal(lines[1], summaryTheme.fg("borderAccent", rule));
+	assert.ok(lines[2].includes(summaryTheme.style(b, { fg: parseColor("#ff8ac9"), bold: true })
 		+ summaryTheme.style(` | ${typeColumn("chore")} | Test ticket ${b}`, { fg: parseColor("#ffffff") })));
-	assert.ok(lines[5].includes("\x1b[38;2;168;168;168mTests passed."));
+	assert.ok(lines[6].includes("\x1b[38;2;168;168;168mTests passed."));
 
 	const light = summary.renderCustomEntries(80, testTheme("light"));
-	assert.ok(light[1].includes(`\x1b[38;2;51;51;51m | ${typeColumn("chore")} | Test ticket `));
-	assert.ok(light[5].includes("\x1b[38;2;94;94;94mTests passed."));
+	assert.ok(light[2].includes(`\x1b[38;2;51;51;51m | ${typeColumn("chore")} | Test ticket `));
+	assert.ok(light[6].includes("\x1b[38;2;94;94;94mTests passed."));
 
 	const narrow = summary.renderCustomEntries(12);
 	assert.ok(narrow.every((line) => visibleWidth(line) <= 12));
 	assert.ok(plainLines(narrow).includes("日本語"));
 	assert.equal(plainLines(narrow).filter((line) => line === "─".repeat(12)).length, 3);
 	assert.deepEqual(app.prompts, [`complete ticket ${b}`, `complete ticket ${a}`]);
+});
+
+test("shows how long each ticket took and the total time at the top of the summary", async (t) => {
+	const app = harness(t);
+	const results = [
+		{ id: a, label: label(a), output: defaultOutput, durationSeconds: 3661 },
+		{ id: b, label: label(b), output: defaultOutput, durationSeconds: 90061 },
+		// Summaries saved before timings existed still render.
+		{ id: c, label: label(c), output: defaultOutput },
+	];
+	await app.origin.ctx.newSession({
+		setup: (session) => session.appendCustomEntry("tickets-commands.summary", results),
+	});
+
+	const lines = app.current().renderCustomEntries();
+	const plain = lines.map((line) => stripVTControlCharacters(line));
+	assert.equal(plain[0].trim(), "Total time: 26 hours 2 minutes 2 seconds");
+	assert.ok(lines[0].includes(summaryTheme.style("Total time: 26 hours 2 minutes 2 seconds", { fg: parseColor("#a8a8a8") })));
+	for (const duration of ["1 hour 1 minute 1 second", "25 hours 1 minute 1 second", "0 hours 0 minutes 0 seconds"]) {
+		assert.equal(plain.filter((line) => line.trimEnd().endsWith(duration)).length, 1, duration);
+	}
+	assert.ok(lines.filter((line) => line !== "").every((line) => visibleWidth(line) === 80));
+	assert.deepEqual(plainLines(lines), [
+		"Total time:", rule, label(a), "", defaultOutput, rule, label(b), "", defaultOutput, rule,
+		label(c), "", defaultOutput, rule,
+	]);
 });
 
 test("still shows the summary when the final reply has no text", async (t) => {
@@ -386,7 +420,7 @@ test("still shows the summary when the final reply has no text", async (t) => {
 	await first.finish({ content: [{ type: "thinking", thinking: "Private reasoning" }] });
 	await first.runFinished;
 
-	assert.deepEqual(plainLines(app.current().renderCustomEntries()), [rule, label(a), "", "(No final assistant text.)", rule]);
+	assert.deepEqual(plainLines(app.current().renderCustomEntries()), ["Total time:", rule, label(a), "", "(No final assistant text.)", rule]);
 });
 
 test("can still display a saved plain-text summary", async (t) => {
