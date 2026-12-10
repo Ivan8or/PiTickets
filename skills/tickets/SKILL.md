@@ -23,9 +23,9 @@ when making a ticket for the user's current request:
 - you should make more than one ticket if the request is secretly multiple tasks where each separate task fits our criteria
   - in this case either make multiple distinct tickets or a parent ticket with subtickets
 - remember to make a ticket before starting on the work; the ticket must exist first
+- do not exceed the scope of the user's request in the ticket requirements
 
 be careful not to create a duplicate of an existing ticket; always check the todo and active directories before making a ticket.
-
 
 ## committing code changes for a ticket
 if the ticket you are currently working on involves code changes, always git commit all changes you made after completing the ticket and moving the ticket status to done.
@@ -97,7 +97,7 @@ epic tickets may not be nested.
 the body contains the majority of information relating to the ticket.
 all text in the ticket body must respect a 120 character width limit; split up lines longer than 120 characters.
 
-$context is a multi sentence text block that explains the motivation behind the ticket's ask.
+$context is a text block that in very simple terms explains the motivation behind the ticket's ask. if a user was the creator, include the user's exact wording that prompted ticket creation in here.
 $plan is a bullet list of expected steps that need to be done to complete the ticket.
 $criteria is a brief bullet list of what the end state of the project is expected to be after this ticket is properly completed
 
@@ -112,7 +112,9 @@ $details
 ```
 
 $type is an enum and can be one of 'CREATE', 'TICKET', 'BLOCKER', 'CORRECT', 'NOTE'.
-the following explains when and how event types should be added to the log:
+$details is an extremely brief and simple-language sentence that adds context to the event.
+
+the following explains when and how events of various types should be added to the log:
 - CREATE
   the first event in any ticket.
   no $details
@@ -122,11 +124,9 @@ the following explains when and how event types should be added to the log:
   if modifying a ticket, include a second line in $details that very tersely explains what the modification was. 
 - BLOCKER
   something prevents the ticket from reaching all its acceptance criteria right away and needs extra work or decisions to overcome
-  $details tersely explains the issue that came up
 - CORRECT
   the user asked for a correction to the work the assistant made during completion of the ticket
   $details tersely explains what the desired change is, then on separate lines specifies old and new behavior as old: ... and new: ... 
 - NOTE
   any extra information that comes up and is deemed very important to add to the ticket during the process of completing it
-  keep $details extremely terse
 
