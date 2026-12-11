@@ -281,7 +281,8 @@ test("prefixes epic descriptions in picker labels, ticket sessions, and summarie
 	assert.deepEqual(await resolveTicketIds(app.origin.ctx.cwd, [b, a]), expected);
 
 	const picker = await app.origin.pick();
-	for (const ticket of expected) assert.ok(picker.lines().some((line) => line.endsWith(ticket.label)));
+	assert.deepEqual(picker.ids(), [a]);
+	assert.ok(picker.lines().some((line) => line.endsWith(expected[1].label)));
 	picker.toggle(a);
 	assert.deepEqual(picker.ids(), [b]);
 	assert.ok(picker.lines().some((line) => line.endsWith(expected[0].label)));
@@ -592,6 +593,36 @@ test("shows all todo tickets in newest-first order across picker pages", async (
 	assert.equal(app.sessions.length, 1);
 });
 
+test("the default view pages only epics and standalone tickets, not epic children", async (t) => {
+	const roots = Array.from({ length: 12 }, (_, index) => (index + 100).toString(16).padStart(8, "0"));
+	const app = harness(t, []);
+	app.addTicket(roots[0], "example", "Launch epic", { type: "epic", epic: "Launch" });
+	for (const id of roots.slice(1)) app.addTicket(id);
+	// Keep a ticket reachable when its epic has no entry in the picker.
+	app.addTicket(roots[1], "example", "Orphan ticket", { epic: "Missing epic" });
+	for (const id of [b, c]) app.addTicket(id, "example", undefined, { epic: "Launch" });
+	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
+	const ordered = roots.map((id) => {
+		const { birthtimeMs, mtimeMs } = statSync(join(todo, `${id}-example.md`));
+		return { id, time: birthtimeMs || mtimeMs };
+	}).sort((x, y) => y.time - x.time || x.id.localeCompare(y.id)).map(({ id }) => id);
+
+	const picker = await app.origin.pick();
+	assert.deepEqual(picker.ids(), ordered.slice(0, 10));
+	assert.match(picker.lines()[0], /\(1\/12\)/);
+	assert.equal(picker.lines().at(-1), "2 tickets hidden below");
+	picker.press("end");
+	assert.deepEqual(picker.ids(), ordered.slice(-10));
+	assert.equal(picker.lines().at(-1), "0 tickets hidden below");
+	picker.highlight(roots[0]);
+	const root = picker.lines();
+	picker.press("enter");
+	assert.deepEqual(picker.ids().sort(), [b, c]);
+	picker.press("escape");
+	assert.deepEqual(picker.lines(), root);
+	await picker.close("escape");
+});
+
 for (const activation of ["enter", "space"]) {
 	test(`${activation} opens an epic and Escape restores the root view and selection`, async (t) => {
 		const app = harness(t);
@@ -599,6 +630,7 @@ for (const activation of ["enter", "space"]) {
 		app.addTicket(b, "example", "Build the site", { type: "feature", epic: " Launch Ready \t" });
 		app.addTicket(d, "example", "Another epic", { type: "epic", epic: "Launch Ready" });
 		const picker = await app.origin.pick();
+		assert.deepEqual(picker.ids().sort(), [a, c, d]);
 		picker.toggle(c);
 		picker.highlight(a);
 		const root = picker.lines();
@@ -610,7 +642,9 @@ for (const activation of ["enter", "space"]) {
 		picker.press("space");
 		assert.deepEqual(picker.selected(), [b]);
 		picker.press("escape");
-		assert.deepEqual(picker.selected(), [c, b]);
+		assert.deepEqual(picker.ids().sort(), [a, c, d]);
+		assert.deepEqual(picker.selected(), [c]);
+		assert.match(picker.lines()[0], /· 2 selected/);
 		assert.ok(picker.lines().some((line) => line.startsWith(`> [ ] ${a}`)));
 		picker.press(activation);
 		picker.toggle(b);
@@ -628,7 +662,8 @@ test("epic children use their own newest-first scroll view even when older child
 	const app = harness(t, [], { rows: 15 });
 	app.addTicket(epicId, "example", "Plan the launch", { type: "epic", epic: "Launch" });
 	for (const id of ids) app.addTicket(id, "example", "Launch task", { epic: "Launch" });
-	app.addTicket("ffffffff");
+	const standalone = Array.from({ length: 8 }, (_, index) => (index + 100).toString(16).padStart(8, "0"));
+	for (const id of standalone) app.addTicket(id);
 	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
 	const ordered = ids.map((id) => {
 		const { birthtimeMs, mtimeMs } = statSync(join(todo, `${id}-example.md`));
@@ -637,11 +672,15 @@ test("epic children use their own newest-first scroll view even when older child
 
 	void app.origin.ctx.sendUserMessage("Ordinary turn");
 	let picker = await app.origin.pick();
+	assert.ok(picker.ids().every((id) => !ids.includes(id)));
+	picker.toggle(epicId);
 	picker.toggle(ordered.at(-1));
 	picker.toggle(ordered.at(-2));
 	await picker.close();
 	picker = await app.origin.pick();
-	assert.deepEqual(picker.ids().slice(0, 2), [ordered.at(-1), ordered.at(-2)]);
+	assert.ok(picker.ids().every((id) => !ids.includes(id)));
+	assert.deepEqual(picker.selected(), []);
+	assert.match(picker.lines()[0], /\/9\) · 2 selected/);
 	picker.highlight(epicId);
 	const root = picker.lines();
 	picker.press("enter");
@@ -688,11 +727,15 @@ test("keeps one run order across epic views and runs only the selected children 
 	picker.toggle(otherEpic);
 	picker.toggle(otherChild);
 	picker.press("escape");
-	assert.deepEqual(picker.selected(), [d, c, b, otherChild]);
+	assert.deepEqual(picker.ids().sort(), [a, d, otherEpic]);
+	assert.deepEqual(picker.selected(), [d]);
+	assert.match(picker.lines()[0], /· 4 selected/);
 	picker.toggle(a);
+	assert.deepEqual(picker.selected(), [c, b]);
 	picker.toggle(c);
 	picker.press("escape");
-	assert.deepEqual(picker.selected(), [d, b, otherChild]);
+	assert.deepEqual(picker.selected(), [d]);
+	assert.match(picker.lines()[0], /· 3 selected/);
 	picker.toggle(a);
 	picker.toggle(c);
 	await picker.close();

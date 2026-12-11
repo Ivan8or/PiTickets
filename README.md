@@ -18,7 +18,10 @@ items appear first in run order, followed by other todo tickets in newest-first
 order by file creation time (or modification time if unavailable). The extension
 reads the nearest `.tickets` board in the current directory or its parents. It
 does not run the CLI. The picker shows up to 10 tickets at a time. The last line
-shows how many are hidden below.
+shows how many are hidden below. The top level shows epic tickets and tickets
+without a matching epic entry. Epic children appear only inside their epic,
+even when they are queued. Tickets whose epic has no entry stay at the top level
+so they remain reachable.
 
 Rows use `id | type | description`. A nonempty `epic` header adds `[epic name]`
 before the description, except for `n/a` (case-insensitive). Epic tickets show

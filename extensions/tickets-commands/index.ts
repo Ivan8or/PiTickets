@@ -237,7 +237,13 @@ function pickTickets(
 	const title = editing ? "Ticket queue" : "Todo tickets";
 	const action = editing || !ctx.isIdle() ? "save" : "run";
 	return ctx.ui.custom<Ticket[] | undefined>((tui, theme, keys, done) => {
-		const root = { title, tickets, cursor: 0, offset: 0 };
+		const epicNames = new Set(tickets.flatMap((ticket) => {
+			const epic = ticket.header?.epic;
+			return isEpic(ticket) && epic && epic.toLowerCase() !== "n/a" ? [epic] : [];
+		}));
+		// Keep children in the full list for nested views and queue selection, not in the root rows.
+		const rootTickets = tickets.filter((ticket) => isEpic(ticket) || !epicNames.has(ticket.header?.epic ?? ""));
+		const root = { title, tickets: rootTickets, cursor: 0, offset: 0 };
 		let view = root;
 		// Keep one selection order across both views, but never select an epic row.
 		const selected = tickets.slice(0, selectedCount).filter((ticket) => !isEpic(ticket));
