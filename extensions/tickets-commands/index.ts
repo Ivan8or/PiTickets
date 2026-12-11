@@ -3,8 +3,12 @@ import { dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { DynamicBorder, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Container, matchesKey, parseColor, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Type } from "typebox";
 
 const ticketFilename = /^([\da-fA-F]{8})-[^\r\n]+\.md$/;
+const fullTicketId = /^[\da-fA-F]{8}$/;
+const ticketStatuses = ["3-done", "1-todo", "2-active"] as const;
+type TicketStatus = (typeof ticketStatuses)[number];
 const summaryType = "tickets-commands.summary";
 const summaryTitle = "Ticket run summary";
 const typeColumnWidth = 8;
@@ -38,6 +42,12 @@ interface TicketQueue {
 	useDefaultModel?: boolean; // Do not carry the current session's model into new ticket sessions.
 }
 
+interface RunningTicketQueue extends TicketQueue {
+	current: Ticket;
+	followUps: Set<string>;
+	completed: TicketResult[];
+}
+
 interface StartupTicketRun {
 	ids: string[];
 	tickets: Ticket[];
@@ -58,7 +68,7 @@ const liveQueuesKey = Symbol.for("pi-tickets.live-queues");
 const startupTicketRunKey = Symbol.for("pi-tickets.startup-run");
 const startupTicketInvocationSeenKey = Symbol.for("pi-tickets.startup-invocation-seen");
 const scope = globalThis as typeof globalThis & {
-	[liveQueuesKey]?: Map<string, TicketQueue>;
+	[liveQueuesKey]?: Map<string, RunningTicketQueue>;
 	[startupTicketRunKey]?: StartupTicketRun;
 	[startupTicketInvocationSeenKey]?: boolean;
 	__piTicketsPendingModel?: PendingModelSelection;
@@ -88,7 +98,7 @@ async function findBoard(cwd: string): Promise<string> {
 	}
 }
 
-async function* ticketFiles(board: string, status: "1-todo" | "3-done") {
+async function* ticketFiles(board: string, status: TicketStatus, prefix = "") {
 	const dir = join(board, status);
 	let filenames: string[];
 	try {
@@ -99,7 +109,7 @@ async function* ticketFiles(board: string, status: "1-todo" | "3-done") {
 	}
 	for (const filename of filenames) {
 		const match = ticketFilename.exec(filename);
-		if (!match) continue;
+		if (!match || !match[1].startsWith(prefix)) continue;
 		const path = join(dir, filename);
 		const info = await statIfPresent(path);
 		if (info?.isFile()) yield { id: match[1], filename, path, created: info.birthtimeMs || info.mtimeMs };
@@ -160,34 +170,28 @@ async function readTodo(board: string): Promise<Ticket[]> {
 	return todo.sort(newestFirst);
 }
 
+async function resolveTicket(board: string, prefix: string) {
+	if (!/^[\da-fA-F]{1,8}$/.test(prefix)) throw new Error(`invalid ticket ID '${prefix}'`);
+	let match: { id: string; path: string; status: TicketStatus } | undefined;
+	for (const status of ticketStatuses) {
+		for await (const { id, path } of ticketFiles(board, status, prefix)) {
+			if (match) throw new Error(`ambiguous ticket '${prefix}'`);
+			match = { id, path, status };
+		}
+	}
+	if (!match) throw new Error(`fatal: ticket not found: ${prefix}`);
+	const { id, path, status } = match;
+	const header = readHeader(await readFile(path, "utf8"));
+	return { id, label: ticketLabel(id, header), header, status };
+}
+
 export async function resolveTicketIds(cwd: string, prefixes: string[]): Promise<Ticket[]> {
 	if (prefixes.length === 0) throw new Error("Usage: pi tickets <id>...");
 	const board = await findBoard(cwd);
-	const statuses = ["3-done", "1-todo", "2-active"] as const;
 	const tickets: Ticket[] = [];
-
 	for (const prefix of prefixes) {
-		if (!/^[\da-fA-F]{1,8}$/.test(prefix)) throw new Error(`invalid ticket ID '${prefix}'`);
-		const matches: { id: string; path: string }[] = [];
-		for (const status of statuses) {
-			let filenames: string[];
-			try {
-				filenames = await readdir(join(board, status));
-			} catch (error) {
-				if (isMissingPath(error)) continue;
-				throw error;
-			}
-			for (const filename of filenames) {
-				const match = ticketFilename.exec(filename);
-				if (!match || !match[1].startsWith(prefix)) continue;
-				const path = join(board, status, filename);
-				if ((await statIfPresent(path))?.isFile()) matches.push({ id: match[1], path });
-			}
-		}
-		if (matches.length > 1) throw new Error(`ambiguous ticket '${prefix}'`);
-		if (matches.length === 0) throw new Error(`fatal: ticket not found: ${prefix}`);
-		const { id, path } = matches[0];
-		tickets.push({ id, label: ticketLabel(id, readHeader(await readFile(path, "utf8"))) });
+		const { id, label } = await resolveTicket(board, prefix);
+		tickets.push({ id, label });
 	}
 	return tickets;
 }
@@ -226,6 +230,36 @@ async function readDone(board: string): Promise<Set<string>> {
 
 function pruneCompleted(queue: TicketQueue, done: ReadonlySet<string>): void {
 	queue.pending = queue.pending.filter(({ id }) => !done.has(id));
+}
+
+async function queueFollowUp(queue: RunningTicketQueue, cwd: string, id: string, signal?: AbortSignal): Promise<string> {
+	const checkQueue = () => {
+		signal?.throwIfAborted();
+		if (queue.closed || queue.interrupted || queue.advancing) {
+			throw new Error("The current ticket queue is no longer accepting follow-ups.");
+		}
+		if (queue.picker) throw new Error("Close the /tickets picker before queuing a follow-up.");
+	};
+	checkQueue();
+	if (!fullTicketId.test(id)) throw new Error("Use the full eight-character hexadecimal ticket ID.");
+	if (queue.current.id === id) throw new Error(`Ticket ${id} is the current ticket.`);
+	if (queue.completed.some((ticket) => ticket.id === id)) throw new Error(`Ticket ${id} already ran in this queue.`);
+
+	const { status, ...ticket } = await resolveTicket(await findBoard(cwd), id);
+	checkQueue();
+	if (status !== "1-todo") throw new Error(`Ticket ${id} must be in .tickets/1-todo.`);
+	if (isEpic(ticket)) throw new Error(`Ticket ${id} is an epic. Queue a follow-up ticket instead.`);
+
+	// Preserve the leading follow-ups in request order. The picker can change that prefix.
+	const firstOther = queue.pending.findIndex((pending) => !queue.followUps.has(pending.id));
+	const index = firstOther < 0 ? queue.pending.length : firstOther;
+	if (queue.pending.slice(0, index).some((pending) => pending.id === id)) {
+		return `Ticket ${id} is already queued as an immediate follow-up.`;
+	}
+	queue.pending = queue.pending.filter((pending) => pending.id !== id);
+	queue.pending.splice(index, 0, ticket);
+	queue.followUps.add(id);
+	return `Queued ticket ${id} as follow-up #${index + 1} after ${queue.current.id}.`;
 }
 
 function pickTickets(
@@ -395,7 +429,9 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 				},
 				withSession: async (replacement) => {
 					const id = replacement.sessionManager.getSessionId();
-					const next: TicketQueue = { current: ticket, pending, useDefaultModel: queue.useDefaultModel };
+					const next: RunningTicketQueue = {
+						current: ticket, pending, followUps: new Set(), completed, useDefaultModel: queue.useDefaultModel,
+					};
 					liveQueues.set(id, next);
 					try {
 						const currentModel = replacement.model;
@@ -465,6 +501,26 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 	const register = () => {
 		const foreign: TicketQueue = { pending: [] };
 		let waiting = false;
+		pi.registerTool({
+			name: "queue_ticket",
+			label: "Queue Ticket",
+			description: "Queue an existing todo ticket as an immediate follow-up during a live /tickets run. "
+				+ "Does not create a ticket or start a run.",
+			promptGuidelines: [
+				"Use queue_ticket only during a live /tickets run for a direct follow-up that should run right after the current ticket. "
+				+ "For other new tickets, write the ticket file to .tickets/1-todo and leave it for the user to select with /tickets.",
+			],
+			parameters: Type.Object({
+				id: Type.String({ pattern: fullTicketId.source, description: "Full eight-character hexadecimal ticket ID" }),
+			}),
+			executionMode: "sequential",
+			async execute(_toolCallId, { id }, signal, _onUpdate, ctx) {
+				const queue = liveQueues.get(ctx.sessionManager.getSessionId());
+				if (!queue) throw new Error("No live ticket run. Leave the ticket in .tickets/1-todo for the user to select with /tickets.");
+				const text = await queueFollowUp(queue, ctx.cwd, id, signal);
+				return { content: [{ type: "text", text }], details: { id } };
+			},
+		});
 		pi.on("session_shutdown", (_event, ctx) => {
 			foreign.closed = true;
 			const id = ctx.sessionManager.getSessionId();
