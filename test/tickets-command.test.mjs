@@ -19,8 +19,6 @@ const tuiPackage = findPackageJSON("@earendil-works/pi-tui", import.meta.url);
 symlinkSync(dirname(tuiPackage), join(dependencies, "pi-tui"), "junction");
 const codingAgentPackage = findPackageJSON("@earendil-works/pi-coding-agent", import.meta.url);
 symlinkSync(dirname(codingAgentPackage), join(dependencies, "pi-coding-agent"), "junction");
-const typeboxPackage = findPackageJSON("typebox", pathToFileURL(codingAgentPackage));
-symlinkSync(dirname(typeboxPackage), join(installation, "node_modules", "typebox"), "junction");
 const { SessionManager, Theme } = await import(pathToFileURL(join(dirname(codingAgentPackage), "dist", "index.js")));
 const {
 	default: ticketsCommands,
@@ -84,7 +82,6 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 		const id = `test-session-${++nextSessionId}`;
 		const hooks = new Map();
 		const entryRenderers = new Map();
-		const tools = new Map();
 		const switched = Promise.withResolvers();
 		let command, pickerReady, turn;
 		let closed = false;
@@ -149,13 +146,10 @@ function harness(t, ids = [a, b, c, d], options = {}) {
 			on: (event, callback) => hooks.set(event, callback),
 			registerEntryRenderer: (type, renderer) => entryRenderers.set(type, renderer),
 			registerCommand: (_name, { handler }) => { command = handler; },
-			registerTool: (tool) => tools.set(tool.name, tool),
 			setModel: async (model) => { sessionModel = model; return true; },
 		});
 		current = {
 			ctx,
-			tools,
-			queueTicket: (id, signal) => tools.get("queue_ticket").execute("call-1", { id }, signal, undefined, ctx),
 			model: () => sessionModel,
 			selectModel: (model) => { sessionModel = model; },
 			startNewSession: async () => { await hooks.get("session_start")?.({ reason: "new" }, ctx); },
@@ -513,7 +507,6 @@ test("bare pi tickets opens the todo picker instead of rejecting extension load"
 			on: (event, callback) => listeners.set(event, callback),
 			registerEntryRenderer() {},
 			registerCommand: (_name, options) => { command = options.handler; },
-			registerTool() {},
 			sendUserMessage: (...args) => sends.push(args),
 			setModel: async () => true,
 		});
@@ -923,107 +916,6 @@ test("adds another ticket during a single-ticket run", async (t) => {
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`, `complete ticket ${b}`]);
 });
 
-test("queue_ticket runs follow-ups in request order ahead of the existing queue", async (t) => {
-	const app = harness(t, [a, b, c]);
-	await app.origin.runTickets([a, b, c]);
-	const first = await app.origin.switched;
-	assert.equal(first.tools.get("queue_ticket").executionMode, "sequential");
-
-	app.addTicket(d);
-	assert.match((await first.queueTicket(d)).content[0].text, /follow-up #1/);
-	assert.match((await first.queueTicket(c)).content[0].text, /follow-up #2/);
-	assert.match((await first.queueTicket(d)).content[0].text, /already queued/);
-	const picker = await first.pick();
-	assert.deepEqual(picker.selected(), [d, c, b]);
-	await picker.close("escape");
-	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
-
-	await first.finish();
-	const second = await first.switched;
-	await assert.rejects(second.queueTicket(a), /already ran in this queue/);
-	await second.finish();
-	const third = await second.switched;
-	await third.finish();
-	const fourth = await third.switched;
-	const finalFollowUp = "00000005";
-	app.addTicket(finalFollowUp);
-	assert.match((await fourth.queueTicket(finalFollowUp)).content[0].text, /follow-up #1/);
-	await fourth.finish();
-	const fifth = await fourth.switched;
-	await fifth.finish();
-	await first.runFinished;
-	const order = [a, d, c, b, finalFollowUp];
-	assert.deepEqual(app.prompts, order.map((id) => `complete ticket ${id}`));
-	assert.deepEqual(app.summaries, [summaryResults(...order)]);
-});
-
-test("queue_ticket does not start or modify a queue from an ordinary turn", async (t) => {
-	const app = harness(t);
-	const { origin } = app;
-	void origin.ctx.sendUserMessage("Ordinary turn");
-	await assert.rejects(origin.queueTicket(b), /No live ticket run/);
-	let picker = await origin.pick();
-	assert.deepEqual(picker.selected(), []);
-	picker.toggle(a);
-	await picker.close();
-	await assert.rejects(origin.queueTicket(b), /No live ticket run/);
-	picker = await origin.pick();
-	assert.deepEqual(picker.selected(), [a]);
-	assert.ok(picker.ids().includes(b));
-	await picker.close("escape");
-	await origin.finish({ aborted: true });
-	assert.deepEqual(app.prompts, ["Ordinary turn"]);
-});
-
-test("queue_ticket rejects missing, ambiguous, non-todo, epic, and current tickets", async (t) => {
-	const app = harness(t);
-	app.moveTicket(b, "1-todo", "2-active");
-	app.moveTicket(c, "1-todo", "3-done");
-	app.addTicket(d, "example", "Follow-ups", { type: "epic", epic: "Follow-ups" });
-	const duplicate = "abcdef12";
-	app.addTicket(duplicate);
-	app.moveTicket(duplicate, "1-todo", "3-done");
-	app.addTicket(duplicate);
-	await app.origin.runTickets([a]);
-	const first = await app.origin.switched;
-
-	await assert.rejects(first.queueTicket(a), /current ticket/);
-	for (const id of [b, c]) await assert.rejects(first.queueTicket(id), /must be in \.tickets\/1-todo/);
-	await assert.rejects(first.queueTicket(d), /is an epic/);
-	await assert.rejects(first.queueTicket(duplicate), /ambiguous ticket/);
-	await assert.rejects(first.queueTicket("abcdef34"), /ticket not found/);
-	await assert.rejects(first.queueTicket("0000000"), /full eight-character hexadecimal ticket ID/);
-	await first.finish();
-	await first.runFinished;
-	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
-});
-
-test("queue_ticket does not overwrite picker edits or accept a cancelled call", async (t) => {
-	const app = harness(t);
-	await app.origin.runTickets([a]);
-	const first = await app.origin.switched;
-
-	const blocked = assert.rejects(first.queueTicket(b), /Close the \/tickets picker/);
-	let picker = await first.pick();
-	await blocked;
-	assert.deepEqual(picker.selected(), []);
-	await picker.close("escape");
-
-	const controller = new AbortController();
-	const cancelled = assert.rejects(first.queueTicket(b, controller.signal), { name: "AbortError" });
-	controller.abort();
-	await cancelled;
-
-	await first.queueTicket(c);
-	picker = await first.pick();
-	assert.deepEqual(picker.selected(), [c]);
-	picker.toggle(c);
-	await picker.close();
-	await first.finish();
-	await first.runFinished;
-	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
-});
-
 test("reopening the picker removes completed tickets from the saved queue even on cancel", async (t) => {
 	const app = harness(t);
 	const { origin } = app;
@@ -1133,7 +1025,6 @@ for (const outcome of [{ aborted: true }, { stopReason: "error" }]) {
 		picker.toggle(b);
 		await picker.close();
 		const first = await app.origin.switched;
-		await first.queueTicket(c);
 		await first.finish(outcome);
 		await first.runFinished;
 		assert.deepEqual(app.prompts, [`complete ticket ${a}`]);

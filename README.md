@@ -48,16 +48,6 @@ again to add or remove tickets before work starts. During a ticket run,
 If a turn finishes while the picker is open, the queue waits for you to close it.
 Interrupting the turn stops the queued work.
 
-During a live ticket run, the agent can call `queue_ticket` with the full
-8-character ID of an existing todo ticket. Use it only for direct follow-ups
-that should run as soon as the current ticket finishes normally. Follow-ups
-run in the order requested, ahead of the rest of the queue. If the ticket is
-already pending, the tool moves it forward instead of adding a duplicate. You
-can still edit or remove follow-ups in `/tickets`.
-
-For other new tickets, the agent leaves the file in `.tickets/1-todo` for you
-to select. The tool does not create tickets or start a run on its own.
-
 With Pi's normal session persistence enabled, each ticket gets its own saved
 session titled `id | type | description` and the user message `complete ticket <id>`.
 Find and reopen these sessions with `/resume`. The queue runs one ticket at a
