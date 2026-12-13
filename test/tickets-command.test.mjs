@@ -12,6 +12,7 @@ import { getKeybindings, parseColor, visibleWidth } from "@earendil-works/pi-tui
 // Load the extension from an installation that has no bundled CLI.
 const installation = mkdtempSync(join(tmpdir(), "pi-tickets-extension-"));
 after(() => rmSync(installation, { recursive: true, force: true }));
+writeFileSync(join(installation, "package.json"), JSON.stringify({ type: "module" }));
 cpSync(new URL("../extensions/", import.meta.url), join(installation, "extensions"), { recursive: true });
 const dependencies = join(installation, "node_modules", "@earendil-works");
 mkdirSync(dependencies, { recursive: true });
@@ -45,7 +46,7 @@ const plainLines = (lines) => lines.flatMap((line) => {
 const rule = "─".repeat(80);
 const keys = {
 	up: "\x1b[A", down: "\x1b[B", pageUp: "\x1b[5~", pageDown: "\x1b[6~",
-	home: "\x1b[H", end: "\x1b[F", space: " ", enter: "\r", escape: "\x1b",
+	home: "\x1b[H", end: "\x1b[F", space: " ", enter: "\r", escape: "\x1b", delete: "\x1b[3~",
 };
 let nextSessionId = 0;
 
@@ -936,8 +937,9 @@ test("reopening the picker removes completed tickets from the saved queue even o
 	picker = await origin.pick();
 	assert.ok(picker.ids().includes(b));
 	assert.deepEqual(picker.selected(), [c, a]);
-	await picker.close("escape");
+	await picker.close("delete");
 	await origin.finish({ aborted: true });
+	assert.equal(app.sessions.length, 1);
 });
 
 test("the picker checks all done tickets, including boards with more than ten", async (t) => {
@@ -1008,13 +1010,60 @@ test("shows a one-ticket summary when every remaining ticket is already done", a
 	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
 });
 
-test("does not start queued work if the foreign turn is interrupted", async (t) => {
+test("starts queued work after the unrelated turn is interrupted", async (t) => {
 	const app = harness(t);
 	void app.origin.ctx.sendUserMessage("Ordinary turn");
 	const picker = await app.origin.pick();
+	picker.toggle(a);
 	await picker.close();
 	await app.origin.finish({ aborted: true });
-	assert.equal(app.sessions.length, 1);
+
+	const first = await app.origin.switched;
+	assert.equal(first.title, label(a));
+	await first.finish();
+	await first.runFinished;
+	assert.deepEqual(app.prompts, ["Ordinary turn", `complete ticket ${a}`]);
+});
+
+test("keeps an interrupted ticket and its remaining queue available for resuming", async (t) => {
+	const app = harness(t);
+	const picker = await app.origin.pick();
+	picker.toggle(a);
+	picker.toggle(b);
+	await picker.close();
+
+	const first = await app.origin.switched;
+	await first.finish({ aborted: true });
+	await first.runFinished;
+
+	const edit = await first.pick();
+	assert.deepEqual(edit.selected(), [a, b]);
+	await edit.close();
+	const resumed = await first.switched;
+	assert.equal(resumed.title, label(a));
+	await resumed.finish();
+	const second = await resumed.switched;
+	assert.equal(second.title, label(b));
+	await second.finish();
+	await resumed.runFinished;
+	assert.deepEqual(app.prompts, [`complete ticket ${a}`, `complete ticket ${a}`, `complete ticket ${b}`]);
+});
+
+test("Delete clears a paused ticket queue", async (t) => {
+	const app = harness(t);
+	const picker = await app.origin.pick();
+	picker.toggle(a);
+	picker.toggle(b);
+	await picker.close();
+
+	const first = await app.origin.switched;
+	await first.finish({ aborted: true });
+	await first.runFinished;
+	const edit = await first.pick();
+	assert.deepEqual(edit.selected(), [a, b]);
+	await edit.close("delete");
+	assert.equal(app.sessions.length, 2);
+	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
 });
 
 for (const outcome of [{ aborted: true }, { stopReason: "error" }]) {

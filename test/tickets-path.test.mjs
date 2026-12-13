@@ -32,6 +32,8 @@ function fixture(t, { cli = true } = {}) {
 }
 
 async function loadHelper(t, project) {
+	mkdirSync(project.packageDir, { recursive: true });
+	writeFileSync(join(project.packageDir, "package.json"), JSON.stringify({ type: "module" }));
 	const extensionDir = join(project.packageDir, "extensions", "tickets-path");
 	cpSync(new URL("../extensions/tickets-path/", import.meta.url), extensionDir, { recursive: true });
 	const dependencies = join(project.packageDir, "node_modules", "@earendil-works");
@@ -87,6 +89,26 @@ test("registration accepts an existing relative link to the same executable", po
 	symlinkSync(target, destination);
 	await linkTicketsCommand(source, binDir);
 	assert.equal(readlinkSync(destination), target);
+});
+
+test("registration accepts an identical copy of the bundled executable", posix, async (t) => {
+	const { source, binDir, destination } = fixture(t);
+	mkdirSync(binDir, { recursive: true });
+	cpSync(source, destination);
+	await linkTicketsCommand(source, binDir);
+	assert.ok(lstatSync(destination).isFile());
+	assert.deepEqual(readFileSync(destination), readFileSync(source));
+});
+
+test("registration accepts a link to an identical CLI from another package copy", posix, async (t) => {
+	const { root, source, binDir, destination } = fixture(t);
+	const previousCopy = join(root, "previous-package", "bin", "tickets");
+	mkdirSync(dirname(previousCopy), { recursive: true });
+	cpSync(source, previousCopy);
+	mkdirSync(binDir, { recursive: true });
+	symlinkSync(previousCopy, destination);
+	await linkTicketsCommand(source, binDir);
+	assert.equal(readlinkSync(destination), previousCopy);
 });
 
 for (const kind of ["file", "directory", "symlink", "broken symlink"]) {
@@ -159,16 +181,28 @@ test("the extension loads without the CLI", posix, async (t) => {
 	assert.deepEqual(helper.notifications, []);
 });
 
-test("a registration failure warns without breaking the session", posix, async (t) => {
+test("a registration failure warns once without breaking the session", posix, async (t) => {
 	const project = fixture(t);
 	mkdirSync(project.binDir, { recursive: true });
 	writeFileSync(project.destination, "do not overwrite\n");
 	const helper = await loadHelper(t, project);
 	await helper.start();
+	await helper.start("reload");
+	await helper.start("reload");
 	assert.equal(readFileSync(project.destination, "utf8"), "do not overwrite\n");
 	assert.equal(helper.notifications.length, 1);
 	assert.match(helper.notifications[0][0], /Could not install tickets on PATH: Refusing to replace/);
 	assert.equal(helper.notifications[0][1], "warning");
+});
+
+test("an identical existing CLI copy does not produce a PATH warning", posix, async (t) => {
+	const project = fixture(t);
+	mkdirSync(project.binDir, { recursive: true });
+	cpSync(project.source, project.destination);
+	const helper = await loadHelper(t, project);
+	await helper.start();
+	assert.deepEqual(helper.notifications, []);
+	assert.deepEqual(readFileSync(project.destination), readFileSync(project.source));
 });
 
 test("manual removal works after deleting the installed package", posix, async (t) => {

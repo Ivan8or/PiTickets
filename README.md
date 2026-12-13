@@ -36,7 +36,8 @@ their own epic name too. Session titles and summaries use the same labels.
   keep the same run order across both views.
 - **Enter** on a normal ticket saves the numbered selection. When starting a
   new queue, it uses the highlighted ticket if nothing is selected. When editing
-  an existing queue, deselect everything to clear it. **Esc** at the top level
+  an existing queue, deselect everything and confirm to save an empty queue.
+  **Del** clears the queued selection immediately. **Esc** at the top level
   discards all selection changes.
 
 Tickets marked done are removed from the queue when you open the picker or
@@ -46,7 +47,11 @@ If Pi is responding, the queue waits without interrupting it. Run `/tickets`
 again to add or remove tickets before work starts. During a ticket run,
 `/tickets` edits the remaining queue and leaves out the ticket in progress.
 If a turn finishes while the picker is open, the queue waits for you to close it.
-Interrupting the turn stops the queued work.
+Interrupting an unrelated turn does not clear queued tickets; the runner starts
+when that turn settles. If you interrupt a ticket turn, the runner pauses and
+keeps that ticket first, followed by the remaining queue. Reopen `/tickets` and
+confirm to resume, or press **Del** to clear the queue. The queue stays in memory
+for the active Pi session; exiting Pi clears it.
 
 With Pi's normal session persistence enabled, each ticket gets its own saved
 session titled `id | type | description` and the user message `complete ticket <id>`.
@@ -55,8 +60,9 @@ time, then opens a separate summary session, even if only one ticket ran. The
 summary lists each ticket's ID and description followed by its final assistant
 reply, in run order. It also shows the total time spent at the top and the time
 each ticket took next to its title. It does not ask the model to write a new report or verify
-or change board status. If you abort a run or the turn does not finish normally,
-the queue stops in that ticket's session.
+or change board status. If you interrupt a ticket turn or it does not finish
+normally, the queue pauses in that ticket's session and retains the current
+ticket before the remaining tickets. Reopen `/tickets` to resume the queue.
 
 ## Start an ordered ticket run from the command line
 
@@ -84,11 +90,12 @@ on-disk `.tickets` board format.
 
 ### Automatic command registration
 
-On macOS and Linux (including WSL), the separate `tickets-path` helper creates
-`<agent-dir>/bin/tickets` when a Pi session starts or reloads. The default is
-`~/.pi/agent/bin/tickets`. It links directly to the bundled CLI; it does not
-copy or run it. The helper uses Pi's effective agent directory, including
-`--agent-dir` and `PI_CODING_AGENT_DIR` overrides.
+On macOS and Linux (including WSL), the separate `tickets-path` helper makes
+`<agent-dir>/bin/tickets` available when a Pi session starts or reloads. The
+default is `~/.pi/agent/bin/tickets`. It creates a symlink to the bundled CLI
+when the path is empty. It accepts an existing link or executable file with
+identical CLI contents without replacing it. The helper uses Pi's effective agent directory,
+including `--agent-dir` and `PI_CODING_AGENT_DIR` overrides.
 
 For access outside Pi, that directory must already be on your shell's PATH.
 For example, add `export PATH="$PATH:$HOME/.pi/agent/bin"` to your shell's startup
@@ -96,9 +103,10 @@ configuration once. The helper does not edit shell configuration. Native
 Windows command registration is not supported; the CLI needs a POSIX shell.
 
 Repeated loads leave the same link alone. The helper never replaces another
-file, directory, or unrelated link, even a broken one; it reports a warning in
-Pi instead. Remove a conflicting link yourself only if you no longer need it.
-An extension-only installation without the bundled CLI still loads normally.
+file, directory, or unrelated link, even a broken one; it warns once per
+conflict during a Pi process. Remove a conflicting path yourself only if you no
+longer need it. An extension-only installation without the bundled CLI still
+loads normally.
 
 Closing Pi leaves `tickets` available. Pi has no uninstall hook, so after
 uninstalling this package or Pi, remove the link manually:

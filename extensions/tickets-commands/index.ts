@@ -31,8 +31,9 @@ interface TicketResult extends Ticket {
 interface TicketQueue {
 	pending: Ticket[];
 	current?: Ticket;
-	picker?: Promise<void>;
+	picker?: Promise<boolean>;
 	advancing?: boolean;
+	running?: boolean;
 	interrupted?: boolean;
 	closed?: boolean;
 	useDefaultModel?: boolean; // Do not carry the current session's model into new ticket sessions.
@@ -228,14 +229,24 @@ function pruneCompleted(queue: TicketQueue, done: ReadonlySet<string>): void {
 	queue.pending = queue.pending.filter(({ id }) => !done.has(id));
 }
 
+function pauseQueue(queue: TicketQueue): void {
+	const current = queue.current;
+	if (current) {
+		queue.pending = [current, ...queue.pending.filter(({ id }) => id !== current.id)];
+		queue.current = undefined;
+	}
+	queue.interrupted = true;
+}
+
 function pickTickets(
 	ctx: ExtensionCommandContext,
 	tickets: Ticket[],
 	selectedCount: number,
 	editing: boolean,
+	resume = false,
 ): Promise<Ticket[] | undefined> {
 	const title = editing ? "Ticket queue" : "Todo tickets";
-	const action = editing || !ctx.isIdle() ? "save" : "run";
+	const action = resume && ctx.isIdle() ? "run" : editing || !ctx.isIdle() ? "save" : "run";
 	return ctx.ui.custom<Ticket[] | undefined>((tui, theme, keys, done) => {
 		const epicNames = new Set(tickets.flatMap((ticket) => {
 			const epic = ticket.header?.epic;
@@ -270,14 +281,15 @@ function pickTickets(
 					lines.push(i === view.cursor ? theme.fg("accent", row) : row);
 				}
 				const controls = view === root
-					? `↑/↓ move · Space toggle/open · Enter ${action}/open · Esc cancel`
-					: `↑/↓ move · Space toggle · Enter ${action} · Esc back`;
+					? `↑/↓ move · Space toggle/open · Enter ${action}/open · Del clear · Esc cancel`
+					: `↑/↓ move · Space toggle · Enter ${action} · Del clear · Esc back`;
 				lines.push(theme.fg("dim", controls));
 				const hiddenBelow = count - end;
 				lines.push(theme.fg("dim", `${hiddenBelow} ticket${hiddenBelow === 1 ? "" : "s"} hidden below`));
 				return lines.map((line) => truncateToWidth(line, width));
 			},
 			handleInput(data) {
+				if (matchesKey(data, "delete")) return done([]);
 				if (keys.matches(data, "tui.select.cancel")) {
 					if (view === root) return done(undefined);
 					view = root;
@@ -320,7 +332,12 @@ function pickTickets(
 	}, { blocked: { kind: "question", message: editing ? "Edit ticket queue" : "Select todo tickets" } });
 }
 
-async function editQueue(ctx: ExtensionCommandContext, queue: TicketQueue, editing: boolean): Promise<void> {
+async function editQueue(
+	ctx: ExtensionCommandContext,
+	queue: TicketQueue,
+	editing: boolean,
+	resume = false,
+): Promise<boolean> {
 	let todo: Ticket[];
 	let done: Set<string>;
 	try {
@@ -328,9 +345,9 @@ async function editQueue(ctx: ExtensionCommandContext, queue: TicketQueue, editi
 		[todo, done] = await Promise.all([readTodo(board), readDone(board)]);
 	} catch (error) {
 		if (!queue.closed) ctx.ui.notify(`Could not load todo tickets: ${error instanceof Error ? error.message : error}`, "error");
-		return;
+		return false;
 	}
-	if (queue.closed) return;
+	if (queue.closed) return false;
 	pruneCompleted(queue, done);
 
 	// Show queued tickets first in run order, then the unselected todo rows.
@@ -342,12 +359,19 @@ async function editQueue(ctx: ExtensionCommandContext, queue: TicketQueue, editi
 		return latest;
 	});
 	const tickets = [...queued, ...available.values()];
-	if (tickets.length === 0) return ctx.ui.notify("No todo tickets.", "info");
-	const selected = await pickTickets(ctx, tickets, queued.length, editing);
-	if (selected && !queue.closed && !queue.interrupted) queue.pending = selected;
+	if (tickets.length === 0) {
+		ctx.ui.notify("No todo tickets.", "info");
+		return false;
+	}
+	const selected = await pickTickets(ctx, tickets, queued.length, editing, resume);
+	if (!selected || queue.closed) return false;
+	queue.pending = selected;
+	return true;
 }
 
 async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, completed: TicketResult[] = []): Promise<void> {
+	if (queue.running || queue.closed) return;
+	queue.running = true;
 	try {
 		while (!queue.closed && !queue.interrupted) {
 			await ctx.waitForIdle();
@@ -405,6 +429,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 								currentModel?.provider !== selectedModel.provider ||
 								currentModel?.id !== selectedModel.id)
 						) {
+							pauseQueue(next);
 							replacement.ui.notify(
 								selectedModel.error ?? `Could not select ${selectedModel.provider}/${selectedModel.id} for ticket completion.`,
 								"error",
@@ -425,7 +450,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 							reply.message.role !== "assistant" ||
 							reply.message.stopReason !== "stop"
 						) {
-							next.interrupted = true;
+							pauseQueue(next);
 							replacement.ui.notify(`Ticket ${ticket.id} did not finish normally. Stopping the ticket run.`, "warning");
 							return;
 						}
@@ -439,18 +464,25 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 						await runQueue(replacement, next, completed);
 					} catch (error) {
 						if (!next.closed) {
+							pauseQueue(next);
 							replacement.ui.notify(
 								`Could not run ticket ${ticket.id}: ${error instanceof Error ? error.message : error}`,
 								"error",
 							);
 						}
 					} finally {
-						next.closed = true;
-						if (liveQueues.get(id) === next) liveQueues.delete(id);
+						if (!next.interrupted) {
+							next.closed = true;
+							if (liveQueues.get(id) === next) liveQueues.delete(id);
+						}
 					}
 				},
 			});
-			if (result.cancelled) ctx.ui.notify(`Opening the session for ticket ${ticket.id} was cancelled.`, "warning");
+			if (result.cancelled) {
+				queue.pending = [ticket, ...pending];
+				queue.interrupted = true;
+				ctx.ui.notify(`Opening the session for ticket ${ticket.id} was cancelled.`, "warning");
+			}
 		} finally {
 			if (scope.__piTicketsPendingModel === selectedModel) scope.__piTicketsPendingModel = undefined;
 		}
@@ -458,6 +490,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 		if (!queue.closed) ctx.ui.notify(`Could not advance the ticket queue: ${error instanceof Error ? error.message : error}`, "error");
 	} finally {
 		queue.advancing = false;
+		queue.running = false;
 	}
 }
 
@@ -495,11 +528,11 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 			}
 		});
 		pi.on("agent_settled", (event, ctx) => {
-			// Pi can become idle because a turn was interrupted or its session was switched.
+			// Keep a current ticket available to resume after an interrupted ticket turn.
+			// A queued run waits for an unrelated turn to settle, even if that turn is interrupted.
 			if (!event.aborted) return;
 			const queue = liveQueues.get(ctx.sessionManager.getSessionId());
 			if (queue) queue.interrupted = true;
-			else foreign.pending = [];
 		});
 		pi.registerEntryRenderer<TicketResult[] | string>(summaryType, (entry, _options, theme) => {
 			const results = entry.data;
@@ -584,16 +617,27 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 				if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
 				const queue = liveQueues.get(ctx.sessionManager.getSessionId()) ?? foreign;
 				if (queue.closed || queue.advancing || queue.picker) return;
-				queue.picker = editQueue(ctx, queue, waiting || Boolean(queue.current));
+				if (queue.interrupted) pauseQueue(queue);
+				const wasInterrupted = Boolean(queue.interrupted);
+				queue.picker = editQueue(
+					ctx,
+					queue,
+					waiting || Boolean(queue.current) || wasInterrupted,
+					wasInterrupted,
+				);
+				let saved = false;
 				try {
-					await queue.picker;
+					saved = await queue.picker;
 				} finally {
 					queue.picker = undefined;
 				}
+				if (saved && wasInterrupted) queue.interrupted = false;
 				if (queue === foreign && !waiting && !queue.closed && queue.pending.length) {
 					waiting = true;
 					// Return control to the editor so /tickets can be opened again while we wait.
 					void runQueue(ctx, queue).finally(() => { waiting = false; });
+				} else if (saved && wasInterrupted && !queue.closed && queue.pending.length && ctx.isIdle()) {
+					void runQueue(ctx, queue);
 				}
 			},
 		});
