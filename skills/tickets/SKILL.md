@@ -27,10 +27,13 @@ when making a ticket for the user's current request:
 
 be careful not to create a duplicate of an existing ticket; always check the todo and active directories before making a ticket.
 
-## committing code changes for a ticket
+## working on a ticket
+when you start work on a ticket, be sure to grasp the full intended scope of the ticket by looking at which other tickets are still in todo and active so you don't overstep the ticket's intended scope.
+if your ticket is part of an epic, look at all past and present tickets including the epic ticket to fully understand what portion of the epic you are meant to complete.
+
+### committing code changes for a ticket
 if the ticket you are currently working on involves code changes, always git commit all changes you made after completing the ticket and moving the ticket status to done.
 after making the git commit, add a git note in the 'tickets' namespace that specifies the ticket id associated with the commit. for multiple tickets include one ticket id per line.
-
 
 ## ticket statuses
 the .tickets directory contains subdirectories that represent the different statuses a ticket can be in.

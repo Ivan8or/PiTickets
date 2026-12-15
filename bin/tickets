@@ -347,7 +347,7 @@ case $subcommand in
         epic=
         while [ "$#" -gt 0 ]; do
             case $1 in
-                --all) limit=0; shift ;;
+                -a|--all) limit=0; shift ;;
                 --filter|--search)
                     [ "$#" -ge 2 ] || usage_error
                     filter=$2
