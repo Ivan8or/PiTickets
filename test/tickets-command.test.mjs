@@ -23,6 +23,7 @@ symlinkSync(dirname(codingAgentPackage), join(dependencies, "pi-coding-agent"), 
 const { SessionManager, Theme } = await import(pathToFileURL(join(dirname(codingAgentPackage), "dist", "index.js")));
 const {
 	default: ticketsCommands,
+	parseTicketHeader,
 	parseTicketInvocation,
 	resolveTicketIds,
 	roundCreationTimeMs,
@@ -267,6 +268,40 @@ test("runs a ticket from its parent board using the filename ID and header descr
 	await first.runFinished;
 	assert.equal(app.current().title, "Ticket run summary");
 	assert.deepEqual(plainLines(app.current().renderCustomEntries()), ["Total time:", rule, `${id} | ${typeColumn("chore")} | Rename the example`, "", defaultOutput, rule]);
+});
+
+test("parses frontmatter headers and needs without breaking legacy headers", async (t) => {
+	const app = harness(t, []);
+	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
+	const epicContent = "---\r\ndescription: Run the launch\r\ntype: epic\r\nepic: Launch Ready\r\nneeds: null\r\n---\r\n# Context\r\ndescription: Body only\r\n";
+	const childContent = `---\ntype: feature\ndescription: Build the site\nepic: Launch Ready\nneeds: ${a}\n---\n# Context\n`;
+	const standaloneContent = "---\ntype: chore\ndescription: Handle alerts\nepic: null\nneeds: null\n---\n";
+	writeFileSync(join(todo, `${a}-launch-epic.md`), epicContent);
+	writeFileSync(join(todo, `${b}-build-site.md`), childContent);
+	writeFileSync(join(todo, `${c}-handle-alerts.md`), standaloneContent);
+
+	assert.deepEqual(parseTicketHeader(epicContent), {
+		type: "epic", description: "Run the launch", epic: "Launch Ready", needs: "null",
+	});
+	assert.deepEqual(parseTicketHeader(childContent), {
+		type: "feature", description: "Build the site", epic: "Launch Ready", needs: a,
+	});
+	assert.deepEqual(parseTicketHeader("type: chore\ndescription: Legacy ticket\n---\n# Context\n"), {
+		type: "chore", description: "Legacy ticket", epic: "", needs: "",
+	});
+	assert.deepEqual(await resolveTicketIds(app.origin.ctx.cwd, [a, b, c]), [
+		{ id: a, label: `${a} | ${typeColumn("epic")} | [Launch Ready] Run the launch` },
+		{ id: b, label: `${b} | ${typeColumn("feature")} | [Launch Ready] Build the site` },
+		{ id: c, label: `${c} | ${typeColumn("chore")} | Handle alerts` },
+	]);
+
+	const picker = await app.origin.pick();
+	assert.deepEqual(picker.ids().sort(), [a, c]);
+	picker.highlight(a);
+	picker.press("enter");
+	assert.deepEqual(picker.ids(), [b]);
+	picker.press("escape");
+	await picker.close("escape");
 });
 
 test("prefixes epic descriptions in picker labels, ticket sessions, and summaries", async (t) => {

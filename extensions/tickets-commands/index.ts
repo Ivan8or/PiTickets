@@ -21,6 +21,7 @@ interface TicketHeader {
 	type: string;
 	description: string;
 	epic: string;
+	needs: string;
 }
 
 interface TicketResult extends Ticket {
@@ -113,17 +114,26 @@ function cleanHeaderValue(value: string): string {
 	return stripVTControlCharacters(value).replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
 }
 
-function readHeader(content: string): TicketHeader {
-	const header: TicketHeader = { type: "", description: "", epic: "" };
-	for (const line of content.split(/\r?\n/)) {
+export function parseTicketHeader(content: string): TicketHeader {
+	const header: TicketHeader = { type: "", description: "", epic: "", needs: "" };
+	const lines = content.split(/\r?\n/);
+	// Legacy files omit the opening delimiter. Remove this fallback when all boards use frontmatter.
+	const firstHeaderLine = /^---\s*$/.test(lines[0] ?? "") ? 1 : 0;
+	for (const line of lines.slice(firstHeaderLine)) {
 		if (/^---\s*$/.test(line)) break;
 		if (line.startsWith("type:")) header.type = cleanHeaderValue(line.replace(/^type:[ \t]*/, ""));
 		else if (line.startsWith("epic:")) header.epic = cleanHeaderValue(line.replace(/^epic:[ \t]*/, "")).trim();
+		else if (line.startsWith("needs:")) header.needs = cleanHeaderValue(line.replace(/^needs:[ \t]*/, "")).trim();
 		else if (line.startsWith("description:")) {
 			header.description = cleanHeaderValue(line.replace(/^description:[ \t]*/, ""));
 		}
 	}
 	return header;
+}
+
+function hasHeaderValue(value: string | undefined): value is string {
+	const normalized = value?.trim().toLowerCase();
+	return Boolean(normalized) && normalized !== "n/a" && normalized !== "null";
 }
 
 export function roundCreationTimeMs(timestampMs: number): number {
@@ -139,9 +149,7 @@ export function formatDuration(totalSeconds: number): string {
 }
 
 function ticketLabel(id: string, header: TicketHeader): string {
-	const description = header.epic && header.epic.toLowerCase() !== "n/a"
-		? `[${header.epic}] ${header.description}`
-		: header.description;
+	const description = hasHeaderValue(header.epic) ? `[${header.epic}] ${header.description}` : header.description;
 	return `${id} | ${header.type.padEnd(typeColumnWidth)} | ${description}`;
 }
 
@@ -157,7 +165,7 @@ async function readTodo(board: string): Promise<Ticket[]> {
 	const todo: Ticket[] = [];
 	for await (const { id, path, filename, created } of ticketFiles(board, "1-todo")) {
 		try {
-			const header = readHeader(await readFile(path, "utf8"));
+			const header = parseTicketHeader(await readFile(path, "utf8"));
 			todo.push({ id, label: ticketLabel(id, header), header, filename, created });
 		} catch (error) {
 			// A ticket can move between statuses while the board is being read.
@@ -194,7 +202,7 @@ export async function resolveTicketIds(cwd: string, prefixes: string[]): Promise
 		if (matches.length > 1) throw new Error(`ambiguous ticket '${prefix}'`);
 		if (matches.length === 0) throw new Error(`fatal: ticket not found: ${prefix}`);
 		const { id, path } = matches[0];
-		tickets.push({ id, label: ticketLabel(id, readHeader(await readFile(path, "utf8"))) });
+		tickets.push({ id, label: ticketLabel(id, parseTicketHeader(await readFile(path, "utf8"))) });
 	}
 	return tickets;
 }
@@ -256,7 +264,7 @@ function pickTickets(
 	return ctx.ui.custom<Ticket[] | undefined>((tui, theme, keys, done) => {
 		const epicNames = new Set(tickets.flatMap((ticket) => {
 			const epic = ticket.header?.epic;
-			return isEpic(ticket) && epic && epic.toLowerCase() !== "n/a" ? [epic] : [];
+			return isEpic(ticket) && hasHeaderValue(epic) ? [epic] : [];
 		}));
 		// Keep children in the full list for nested views and queue selection, not in the root rows.
 		const rootTickets = tickets.filter((ticket) => isEpic(ticket) || !epicNames.has(ticket.header?.epic ?? ""));
@@ -308,9 +316,9 @@ function pickTickets(
 					if (ticket && isEpic(ticket)) {
 						const epic = ticket.header?.epic;
 						view = {
-							title: `${title} › ${epic || ticket.id}`,
+							title: `${title} › ${hasHeaderValue(epic) ? epic : ticket.id}`,
 							tickets: tickets.filter((child) =>
-								!isEpic(child) && epic && epic.toLowerCase() !== "n/a" && child.header?.epic === epic,
+								!isEpic(child) && hasHeaderValue(epic) && child.header?.epic === epic,
 							).sort(newestFirst),
 							cursor: 0,
 							offset: 0,
