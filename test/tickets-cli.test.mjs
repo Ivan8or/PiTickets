@@ -126,6 +126,39 @@ test("list includes epic members in the ten newest tickets per status unless --a
 	assert.equal(listed.stdout, expected.join(""));
 });
 
+test("list sorts creation times to the nearest millisecond", (t) => {
+	const statDir = mkdtempSync(join(tmpdir(), "pi-tickets-stat-"));
+	t.after(() => rmSync(statDir, { recursive: true, force: true }));
+	const fakeStat = join(statDir, "stat");
+	writeFileSync(fakeStat, [
+		"#!/bin/sh",
+		'case "$1" in',
+		"  --printf=*) shift 2 ;;",
+		"  *) exit 2 ;;",
+		"esac",
+		"for path do",
+		'  case "${path#./}" in',
+		'    eeeeeeee-fallback.md) printf "0\\t-\\t101\\t1970-01-01 00:01:41.000000000 +0000\\t%s\\n" "$path" ;;',
+		'    00000002-half-ms.md) printf "100\\t1970-01-01 00:01:40.000500000 +0000\\t999\\t1970-01-01 00:16:39.000000000 +0000\\t%s\\n" "$path" ;;',
+		'    00000001-older-in-ms.md) printf "100\\t1970-01-01 00:01:40.000400000 +0000\\t999\\t1970-01-01 00:16:39.000000000 +0000\\t%s\\n" "$path" ;;',
+		'    ffffffff-newer-in-ms.md) printf "100\\t1970-01-01 00:01:40.000499999 +0000\\t999\\t1970-01-01 00:16:39.000000000 +0000\\t%s\\n" "$path" ;;',
+		"  esac",
+		"done",
+	].join("\n"), { mode: 0o755 });
+	const env = { ...process.env, PATH: `${statDir}:${process.env.PATH}` };
+	const { write, run } = board(t, env);
+	write("1-todo", "eeeeeeee-fallback.md", "Use modification-time fallback");
+	write("1-todo", "00000002-half-ms.md", "Round a half millisecond up");
+	write("1-todo", "00000001-older-in-ms.md", "Tie by ID after rounding");
+	write("1-todo", "ffffffff-newer-in-ms.md", "Do not sort by sub-millisecond time");
+
+	const listed = run("list", "--all");
+	assert.equal(listed.status, 0, listed.stderr);
+	assert.deepEqual(listed.stdout.match(/^  ([\da-f]{8}) \|/gm)?.map((row) => row.slice(2, 10)), [
+		"eeeeeeee", "00000002", "00000001", "ffffffff",
+	]);
+});
+
 test("list counts only matching done tickets toward the limit", (t) => {
 	const { write, run } = board(t);
 	for (let n = 1; n <= 11; n++) {

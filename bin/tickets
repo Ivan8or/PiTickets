@@ -8,7 +8,8 @@ usage() {
         '  init          Create a tickets board in the current directory.' \
         '  list [--all] [--filter PATTERN] [--epic NAME|ID]' \
         '                List tickets by status, newest file creation time first.' \
-        '                Use modification time if ls lacks creation-time sorting.' \
+        '                Compare creation times to the nearest millisecond.' \
+        '                Use modification time when creation time is unavailable.' \
         '                Show up to 10 tickets per status unless --all is given.' \
         '                Filter descriptions with --filter (or --search) using a' \
         '                case-insensitive extended regex.' \
@@ -117,6 +118,38 @@ tickets_by_creation_time() (
         [ -f "$ticket" ] && set -- "$@" "$ticket"
     done
     [ "$#" -gt 0 ] || return 0
+
+    if stat --printf='%w' -- . >/dev/null 2>&1; then
+        tab=$(printf '\t')
+        QUOTING_STYLE=literal stat --printf='%W\t%w\t%Y\t%y\t%n\n' -- "$@" |
+            awk -F "$tab" '
+                function rounded_milliseconds(seconds, timestamp, nanoseconds, milliseconds) {
+                    if (timestamp ~ /\./) {
+                        sub(/^.*\./, "", timestamp)
+                        sub(/[[:space:]].*$/, "", timestamp)
+                        nanoseconds = substr(timestamp "000000000", 1, 9) + 0
+                    } else {
+                        nanoseconds = 0
+                    }
+                    milliseconds = int((nanoseconds + 500000) / 1000000)
+                    return seconds * 1000 + milliseconds
+                }
+                {
+                    seconds = $1
+                    timestamp = $2
+                    if (seconds == 0 || timestamp == "-") {
+                        seconds = $3
+                        timestamp = $4
+                    }
+                    printf "%.0f\t%s\n", rounded_milliseconds(seconds, timestamp), $5
+                }
+            ' |
+            LC_ALL=C sort -t "$tab" -k1,1nr -k2,2 |
+            cut -f2-
+        return
+    fi
+
+    # Keep the legacy sort on systems without GNU stat formatting.
     if ls --time=birth -d . >/dev/null 2>&1; then
         set -- --time=birth "$@"
     fi

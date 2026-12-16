@@ -103,7 +103,9 @@ async function* ticketFiles(board: string, status: "1-todo" | "3-done") {
 		if (!match) continue;
 		const path = join(dir, filename);
 		const info = await statIfPresent(path);
-		if (info?.isFile()) yield { id: match[1], filename, path, created: info.birthtimeMs || info.mtimeMs };
+		if (info?.isFile()) {
+			yield { id: match[1], filename, path, created: roundCreationTimeMs(info.birthtimeMs || info.mtimeMs) };
+		}
 	}
 }
 
@@ -122,6 +124,10 @@ function readHeader(content: string): TicketHeader {
 		}
 	}
 	return header;
+}
+
+export function roundCreationTimeMs(timestampMs: number): number {
+	return Math.round(timestampMs);
 }
 
 export function formatDuration(totalSeconds: number): string {

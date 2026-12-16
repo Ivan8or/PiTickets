@@ -25,6 +25,7 @@ const {
 	default: ticketsCommands,
 	parseTicketInvocation,
 	resolveTicketIds,
+	roundCreationTimeMs,
 } = await import(pathToFileURL(join(installation, "extensions", "tickets-commands", "index.ts")));
 
 const [a, b, c, d] = ["00000001", "00000002", "00000003", "00000004"];
@@ -577,13 +578,19 @@ test("uses the default model when no model is selected", async (t) => {
 	assert.deepEqual(app.promptModels, [defaultModel]);
 });
 
+test("rounds file creation timestamps to the nearest millisecond", () => {
+	assert.equal(roundCreationTimeMs(1234.499), 1234);
+	assert.equal(roundCreationTimeMs(1234.5), 1235);
+	assert.equal(roundCreationTimeMs(1234.999), 1235);
+});
+
 test("shows all todo tickets in newest-first order across picker pages", async (t) => {
 	const ids = Array.from({ length: 11 }, (_, index) => String(index + 1).padStart(8, "0"));
 	const app = harness(t, ids);
 	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
 	const ordered = ids.map((id) => {
 		const { birthtimeMs, mtimeMs } = statSync(join(todo, `${id}-example.md`));
-		return { id, time: birthtimeMs || mtimeMs };
+		return { id, time: Math.round(birthtimeMs || mtimeMs) };
 	}).sort((x, y) => y.time - x.time || x.id.localeCompare(y.id)).map(({ id }) => id);
 
 	const picker = await app.origin.pick();
@@ -605,7 +612,7 @@ test("the default view pages only epics and standalone tickets, not epic childre
 	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
 	const ordered = roots.map((id) => {
 		const { birthtimeMs, mtimeMs } = statSync(join(todo, `${id}-example.md`));
-		return { id, time: birthtimeMs || mtimeMs };
+		return { id, time: Math.round(birthtimeMs || mtimeMs) };
 	}).sort((x, y) => y.time - x.time || x.id.localeCompare(y.id)).map(({ id }) => id);
 
 	const picker = await app.origin.pick();
@@ -668,7 +675,7 @@ test("epic children use their own newest-first scroll view even when older child
 	const todo = join(app.origin.ctx.cwd, ".tickets", "1-todo");
 	const ordered = ids.map((id) => {
 		const { birthtimeMs, mtimeMs } = statSync(join(todo, `${id}-example.md`));
-		return { id, time: birthtimeMs || mtimeMs };
+		return { id, time: Math.round(birthtimeMs || mtimeMs) };
 	}).sort((x, y) => y.time - x.time || x.id.localeCompare(y.id)).map(({ id }) => id);
 
 	void app.origin.ctx.sendUserMessage("Ordinary turn");
