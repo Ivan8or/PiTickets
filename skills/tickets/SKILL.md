@@ -65,9 +65,11 @@ the $name of a ticket can be modified at any time as deemed necessary, but the $
 ## ticket file structure
 a ticket file has the following structure:
 ```
+---
 description: $description
 type: $type
 epic: $epic
+needs: $dependencies
 ---
 # Context
 $context
@@ -90,7 +92,8 @@ the header is designed to be machine parseable, perfect for the `head` command f
 
 $description is a single sentence that explains what the ticket aims to do. write it with `grep`pability in mind.
 $type is one of "feature", "bug", "chore", "research", "docs", "epic"
-$epic is the name of the epic the ticket falls under. epic tickets will use their own epic title in this field. the name should be 1 to 3 words, very short, and space separated.
+$epic is the name of the epic the ticket falls under. epic tickets will use their own epic title in this field. the name should be 1 to 3 words, very short, and space separated. (set to `null` if no epic)
+$needs is a space separated list of ticket ids that need to be implemented before this ticket can be started. (set to `null` if none) 
 
 #### epic tickets
 epic tickets are designed specifically to be the parent of multiple tickets.
