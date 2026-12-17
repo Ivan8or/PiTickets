@@ -146,7 +146,7 @@ the `.md` file. Other answers, an empty line, or end of input leave it in place.
 The command does not change Git notes.
 
 `tickets diff <id>` uses the same lookup as `show`. It prints the Git patches
-for commits whose notes in `refs/notes/ticket` contain the full ticket ID on a
+for commits whose notes in `refs/notes/tickets` contain the full ticket ID on a
 line by itself. A note can link a commit to several tickets by listing one ID
 per line. For merge commits, the patch is relative to the first parent.
 

@@ -424,10 +424,10 @@ test("diff shows only patches for commits with the full ID on a line in a ticket
 	const shared = commit("shared");
 	const unrelated = commit("unrelated");
 	const unnoted = commit("unnoted");
-	git("notes", "--ref=ticket", "add", "-m", "61ba3e9d", first);
-	git("notes", "--ref=ticket", "add", "-m", "deadbeef\n61ba3e9d", shared);
-	git("notes", "--ref=ticket", "add", "-m", "61ba\nSee 61ba3e9d\n61ba3e9d0", unrelated);
-	git("notes", "--ref=ticket", "add", "-m", "61ba3e9d", git("rev-parse", `${unnoted}:unnoted.txt`));
+	git("notes", "--ref=tickets", "add", "-m", "61ba3e9d", first);
+	git("notes", "--ref=tickets", "add", "-m", "deadbeef\n61ba3e9d", shared);
+	git("notes", "--ref=tickets", "add", "-m", "61ba\nSee 61ba3e9d\n61ba3e9d0", unrelated);
+	git("notes", "--ref=tickets", "add", "-m", "61ba3e9d", git("rev-parse", `${unnoted}:unnoted.txt`));
 	git("notes", "--ref=other", "add", "-m", "61ba3e9d", unnoted);
 	git("config", "core.notesRef", "refs/notes/other");
 
@@ -454,7 +454,7 @@ test("diff shows the first-parent patch of a noted merge outside the branch hist
 	git("checkout", "--detach", root);
 	git("merge", "--no-ff", "-m", "Merge topic", topic);
 	const merge = git("rev-parse", "HEAD");
-	git("notes", "--ref=ticket", "add", "-m", "61ba3e9d", merge);
+	git("notes", "--ref=tickets", "add", "-m", "61ba3e9d", merge);
 	git("checkout", "main");
 
 	const diff = run("diff", "61ba3e9d");
@@ -473,6 +473,6 @@ test("diff reports no commits when the notes ref is absent or has no match", (t)
 		assert.equal(diff.stderr, "");
 	};
 	check();
-	git("notes", "--ref=ticket", "add", "-m", "deadbeef", commit("unrelated"));
+	git("notes", "--ref=tickets", "add", "-m", "deadbeef", commit("unrelated"));
 	check();
 });

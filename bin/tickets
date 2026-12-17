@@ -317,7 +317,7 @@ remove_ticket() {
 }
 
 ticket_commits() (
-    notes=$(git notes --ref=refs/notes/ticket list) || return "$?"
+    notes=$(git notes --ref=refs/notes/tickets list) || return "$?"
     newline='
 '
     while IFS=' ' read -r note object; do
