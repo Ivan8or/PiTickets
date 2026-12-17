@@ -13,9 +13,11 @@ session. The package provides the [tickets-commands](extensions/tickets-commands
 extension and the [tickets skill](skills/tickets/SKILL.md). It also registers the
 standalone `tickets` command as described below.
 
-Type `/tickets` to open the todo picker, even while Pi is responding. Queued
-items appear first in run order, followed by other todo tickets in newest-first
-order by file creation time (or modification time if unavailable). The extension
+Type `/tickets` to open the ticket picker, even while Pi is responding. The
+picker lists open tickets from both the todo and active statuses; done tickets
+stay hidden. Queued items appear first in run order, followed by the other todo
+and active tickets in newest-first order by file creation time (or modification
+time if unavailable). The extension
 reads the nearest `.tickets` board in the current directory or its parents. It
 does not run the CLI. The picker shows up to 10 tickets at a time. The last line
 shows how many are hidden below. The top level shows epic tickets and tickets
@@ -31,7 +33,7 @@ their own epic name too. Session titles and summaries use the same labels.
 - **Space** toggles a normal ticket. Numbers show the run order and close up
   when you remove a ticket from the selection.
 - **Enter** or **Space** on an epic opens a separate scroll view of its child
-  todo tickets, newest first, without selecting the epic. **Esc** returns to
+  tickets, newest first, without selecting the epic. **Esc** returns to
   the top-level list and restores its highlight and scroll position. Selections
   keep the same run order across both views.
 - **Enter** on a normal ticket saves the numbered selection. When starting a
@@ -69,7 +71,7 @@ model change between tickets applies to the next ticket.
 
 ## Start an ordered ticket run from the command line
 
-Run `pi tickets` to open the todo picker when Pi starts. To start a run with
+Run `pi tickets` to open the ticket picker when Pi starts. To start a run with
 specific tickets, use `pi tickets <id>...` with full IDs or unique hexadecimal
 prefixes. The extension resolves every ID across all board statuses before it
 starts a run. It reports an ambiguous ID as `ambiguous ticket '<prefix>'`, like

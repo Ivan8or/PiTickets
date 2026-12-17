@@ -89,7 +89,7 @@ async function findBoard(cwd: string): Promise<string> {
 	}
 }
 
-async function* ticketFiles(board: string, status: "1-todo" | "3-done") {
+async function* ticketFiles(board: string, status: "1-todo" | "2-active" | "3-done") {
 	const dir = join(board, status);
 	let filenames: string[];
 	try {
@@ -160,18 +160,23 @@ function isEpic(ticket: Ticket): boolean {
 	return ticket.header?.type.trim().toLowerCase() === "epic";
 }
 
-async function readTodo(board: string): Promise<Ticket[]> {
-	const todo: Ticket[] = [];
-	for await (const { id, path, filename, created } of ticketFiles(board, "1-todo")) {
-		try {
-			const header = parseTicketHeader(await readFile(path, "utf8"));
-			todo.push({ id, label: ticketLabel(id, header), header, filename, created });
-		} catch (error) {
-			// A ticket can move between statuses while the board is being read.
-			if (!isMissingPath(error)) throw error;
+// The picker offers open tickets: both planned (todo) and in-progress (active) work.
+const openStatuses = ["1-todo", "2-active"] as const;
+
+async function readOpen(board: string): Promise<Ticket[]> {
+	const open: Ticket[] = [];
+	for (const status of openStatuses) {
+		for await (const { id, path, filename, created } of ticketFiles(board, status)) {
+			try {
+				const header = parseTicketHeader(await readFile(path, "utf8"));
+				open.push({ id, label: ticketLabel(id, header), header, filename, created });
+			} catch (error) {
+				// A ticket can move between statuses while the board is being read.
+				if (!isMissingPath(error)) throw error;
+			}
 		}
 	}
-	return todo.sort(newestFirst);
+	return open.sort(newestFirst);
 }
 
 export async function resolveTicketIds(cwd: string, prefixes: string[]): Promise<Ticket[]> {
@@ -258,7 +263,7 @@ function pickTickets(
 	editing: boolean,
 	resume = false,
 ): Promise<Ticket[] | undefined> {
-	const title = editing ? "Ticket queue" : "Todo tickets";
+	const title = editing ? "Ticket queue" : "Tickets";
 	const action = resume && ctx.isIdle() ? "run" : editing || !ctx.isIdle() ? "save" : "run";
 	return ctx.ui.custom<Ticket[] | undefined>((tui, theme, keys, done) => {
 		const epicNames = new Set(tickets.flatMap((ticket) => {
@@ -286,7 +291,7 @@ function pickTickets(
 				const lines = [
 					theme.fg("accent", `${view.title} (${count ? view.cursor + 1 : 0}/${count}) · ${selected.length} selected`),
 				];
-				if (!count) lines.push(theme.fg("muted", "No child todo tickets."));
+				if (!count) lines.push(theme.fg("muted", "No child tickets."));
 				for (let i = view.offset; i < end; i++) {
 					const ticket = view.tickets[i];
 					const order = selected.findIndex(({ id }) => id === ticket.id) + 1;
@@ -342,7 +347,7 @@ function pickTickets(
 				tui.requestRender();
 			},
 		};
-	}, { blocked: { kind: "question", message: editing ? "Edit ticket queue" : "Select todo tickets" } });
+	}, { blocked: { kind: "question", message: editing ? "Edit ticket queue" : "Select tickets" } });
 }
 
 async function editQueue(
@@ -351,20 +356,20 @@ async function editQueue(
 	editing: boolean,
 	resume = false,
 ): Promise<boolean> {
-	let todo: Ticket[];
+	let open: Ticket[];
 	let done: Set<string>;
 	try {
 		const board = await findBoard(ctx.cwd);
-		[todo, done] = await Promise.all([readTodo(board), readDone(board)]);
+		[open, done] = await Promise.all([readOpen(board), readDone(board)]);
 	} catch (error) {
-		if (!queue.closed) ctx.ui.notify(`Could not load todo tickets: ${error instanceof Error ? error.message : error}`, "error");
+		if (!queue.closed) ctx.ui.notify(`Could not load tickets: ${error instanceof Error ? error.message : error}`, "error");
 		return false;
 	}
 	if (queue.closed) return false;
 	pruneCompleted(queue, done);
 
-	// Show queued tickets first in run order, then the unselected todo rows.
-	const available = new Map(todo.filter(({ id }) => !done.has(id)).map((ticket) => [ticket.id, ticket]));
+	// Show queued tickets first in run order, then the unselected todo and active rows.
+	const available = new Map(open.filter(({ id }) => !done.has(id)).map((ticket) => [ticket.id, ticket]));
 	if (queue.current) available.delete(queue.current.id);
 	const queued = queue.pending.map((ticket) => {
 		const latest = available.get(ticket.id) ?? ticket;
@@ -373,7 +378,7 @@ async function editQueue(
 	});
 	const tickets = [...queued, ...available.values()];
 	if (tickets.length === 0) {
-		ctx.ui.notify("No todo tickets.", "info");
+		ctx.ui.notify("No todo or active tickets.", "info");
 		return false;
 	}
 	const selected = await pickTickets(ctx, tickets, queued.length, editing, resume);

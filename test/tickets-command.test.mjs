@@ -520,7 +520,7 @@ test("parses the tickets startup command after Pi options", () => {
 	assert.equal(parseTicketInvocation(["review", "tickets", a]), undefined);
 });
 
-test("bare pi tickets opens the todo picker instead of rejecting extension load", async (t) => {
+test("bare pi tickets opens the ticket picker instead of rejecting extension load", async (t) => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-tickets-startup-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	const todo = join(cwd, ".tickets", "1-todo");
@@ -646,6 +646,27 @@ test("shows all todo tickets in newest-first order across picker pages", async (
 	assert.equal(app.sessions.length, 1);
 });
 
+test("shows active tickets with todo tickets and runs them from the picker", async (t) => {
+	const app = harness(t, [a, b, c]);
+	const picker = await app.origin.pick();
+	assert.deepEqual(picker.ids().sort(), [a, b, c]);
+	await picker.close("escape");
+
+	// Active tickets stay visible like todo tickets; only done tickets are hidden.
+	app.moveTicket(a, "1-todo", "2-active");
+	app.moveTicket(b, "1-todo", "3-done");
+	const reopened = await app.origin.pick();
+	assert.deepEqual(reopened.ids().sort(), [a, c]);
+	reopened.toggle(a);
+	await reopened.close();
+
+	const first = await app.origin.switched;
+	assert.equal(first.title, label(a));
+	await first.finish();
+	await first.runFinished;
+	assert.deepEqual(app.prompts, [`complete ticket ${a}`]);
+});
+
 test("the default view pages only epics and standalone tickets, not epic children", async (t) => {
 	const roots = Array.from({ length: 12 }, (_, index) => (index + 100).toString(16).padStart(8, "0"));
 	const app = harness(t, []);
@@ -688,7 +709,7 @@ for (const activation of ["enter", "space"]) {
 		picker.highlight(a);
 		const root = picker.lines();
 		picker.press(activation);
-		assert.match(picker.lines()[0], /Todo tickets › Launch Ready \(1\/1\) · 1 selected/);
+		assert.match(picker.lines()[0], /Tickets › Launch Ready \(1\/1\) · 1 selected/);
 		assert.deepEqual(picker.ids(), [b]);
 		assert.deepEqual(picker.selected(), []);
 		assert.ok(picker.lines().some((line) => line.includes("Esc back")));
@@ -857,7 +878,7 @@ for (const epic of ["Empty", " n/A \t", undefined, " \t"]) {
 			picker.press(key);
 			assert.deepEqual(picker.ids(), []);
 			assert.match(picker.lines()[0], /\(0\/0\) · 0 selected/);
-			assert.ok(picker.lines().includes("No child todo tickets."));
+			assert.ok(picker.lines().includes("No child tickets."));
 			assert.equal(picker.lines().at(-1), "0 tickets hidden below");
 		}
 		picker.press("escape");
@@ -1003,7 +1024,7 @@ test("the picker checks all done tickets, including boards with more than ten", 
 		app.addTicket(id, "duplicate");
 	}
 	await app.origin.pick({ empty: true });
-	assert.deepEqual(app.notifications, [["No todo tickets.", "info"]]);
+	assert.deepEqual(app.notifications, [["No todo or active tickets.", "info"]]);
 });
 
 test("reopening the picker clears the saved queue when no tickets remain", async (t) => {
@@ -1015,7 +1036,7 @@ test("reopening the picker clears the saved queue when no tickets remain", async
 
 	app.moveTicket(a, "1-todo", "3-done");
 	await origin.pick({ empty: true });
-	assert.deepEqual(app.notifications, [["No todo tickets.", "info"]]);
+	assert.deepEqual(app.notifications, [["No todo or active tickets.", "info"]]);
 
 	app.moveTicket(a, "3-done", "1-todo");
 	picker = await origin.pick();
