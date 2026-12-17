@@ -64,14 +64,17 @@ or change board status. If you interrupt a ticket turn or it does not finish
 normally, the queue pauses in that ticket's session and retains the current
 ticket before the remaining tickets. Reopen `/tickets` to resume the queue.
 
+The extension uses the model selected immediately before each ticket starts. A
+model change between tickets applies to the next ticket.
+
 ## Start an ordered ticket run from the command line
 
 Run `pi tickets` to open the todo picker when Pi starts. To start a run with
 specific tickets, use `pi tickets <id>...` with full IDs or unique hexadecimal
 prefixes. The extension resolves every ID across all board statuses before it
 starts a run. It reports an ambiguous ID as `ambiguous ticket '<prefix>'`, like
-the CLI. Pi runs tickets in the order given and uses its default model for each
-ticket session.
+the CLI. Pi runs tickets in the order given and applies the per-ticket model
+selection rule described above.
 
 For example:
 

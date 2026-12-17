@@ -382,24 +382,30 @@ test("rejects ambiguous explicit ticket IDs", async (t) => {
 	assert.deepEqual(app.notifications, [["ambiguous ticket '0000000'", "error"]]);
 });
 
-test("runs explicit ticket IDs in argument order with the default model", async (t) => {
+test("runs explicit ticket IDs in argument order with the currently selected model", async (t) => {
 	const defaultModel = { provider: "test", id: "default" };
 	const selectedModel = { provider: "test", id: "selected" };
-	const app = harness(t, [a, b], { defaultModel, selectedModel, models: [defaultModel, selectedModel] });
+	const changedModel = { provider: "test", id: "changed" };
+	const app = harness(t, [a, b], {
+		defaultModel,
+		selectedModel,
+		models: [defaultModel, selectedModel, changedModel],
+	});
 	await app.origin.runTickets([b, a]);
 
 	const first = await app.origin.switched;
 	assert.equal(first.title, label(b));
-	assert.deepEqual(first.model(), defaultModel);
+	assert.deepEqual(first.model(), selectedModel);
+	first.selectModel(changedModel);
 	await first.finish();
 
 	const second = await first.switched;
 	assert.equal(second.title, label(a));
-	assert.deepEqual(second.model(), defaultModel);
+	assert.deepEqual(second.model(), changedModel);
 	await second.finish();
 	await first.runFinished;
 	assert.deepEqual(app.prompts, [`complete ticket ${b}`, `complete ticket ${a}`]);
-	assert.deepEqual(app.promptModels, [defaultModel, defaultModel]);
+	assert.deepEqual(app.promptModels, [selectedModel, changedModel]);
 });
 
 test("renders styled ticket headers, borders, and final assistant text in run order", async (t) => {
@@ -573,7 +579,7 @@ test("bare pi tickets opens the todo picker instead of rejecting extension load"
 	}
 });
 
-test("uses the currently selected model for every ticket session", async (t) => {
+test("uses the model selected immediately before each queued ticket starts", async (t) => {
 	const defaultModel = { provider: "test", id: "default" };
 	const selectedModel = { provider: "test", id: "selected" };
 	const changedModel = { provider: "test", id: "changed" };
@@ -582,21 +588,25 @@ test("uses the currently selected model for every ticket session", async (t) => 
 		selectedModel,
 		models: [defaultModel, selectedModel, changedModel],
 	});
+	void app.origin.ctx.sendUserMessage("Unrelated turn");
 	const picker = await app.origin.pick();
 	picker.toggle(a);
 	picker.toggle(b);
 	await picker.close();
 
+	// The model can change after queueing and before the runner starts the first ticket.
+	app.origin.selectModel(changedModel);
+	await app.origin.finish();
 	const first = await app.origin.switched;
-	assert.deepEqual(first.model(), selectedModel);
-	first.selectModel(changedModel);
+	assert.deepEqual(first.model(), changedModel);
+	first.selectModel(selectedModel);
 	await first.finish();
 
 	const second = await first.switched;
-	assert.deepEqual(second.model(), changedModel);
+	assert.deepEqual(second.model(), selectedModel);
 	await second.finish();
 	await first.runFinished;
-	assert.deepEqual(app.promptModels, [selectedModel, changedModel]);
+	assert.deepEqual(app.promptModels, [selectedModel, changedModel, selectedModel]);
 });
 
 test("uses the default model when no model is selected", async (t) => {

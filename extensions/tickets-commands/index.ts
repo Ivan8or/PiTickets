@@ -37,7 +37,6 @@ interface TicketQueue {
 	running?: boolean;
 	interrupted?: boolean;
 	closed?: boolean;
-	useDefaultModel?: boolean; // Do not carry the current session's model into new ticket sessions.
 }
 
 interface StartupTicketRun {
@@ -422,7 +421,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 			return;
 		}
 
-		const selectedModel = !queue.useDefaultModel && ctx.model
+		const selectedModel = ctx.model
 			? { provider: ctx.model.provider, id: ctx.model.id }
 			: undefined;
 		if (selectedModel) scope.__piTicketsPendingModel = selectedModel;
@@ -433,7 +432,7 @@ async function runQueue(ctx: ExtensionCommandContext, queue: TicketQueue, comple
 				},
 				withSession: async (replacement) => {
 					const id = replacement.sessionManager.getSessionId();
-					const next: TicketQueue = { current: ticket, pending, useDefaultModel: queue.useDefaultModel };
+					const next: TicketQueue = { current: ticket, pending };
 					liveQueues.set(id, next);
 					try {
 						const currentModel = replacement.model;
@@ -613,7 +612,7 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 					scope[startupTicketRunKey] = undefined;
 					if (ctx.mode !== "tui") return ctx.ui.notify("pi tickets requires interactive mode.", "error");
 					if (startup.ids.length > 0) {
-						void runQueue(ctx, { pending: startup.tickets, useDefaultModel: true });
+						void runQueue(ctx, { pending: startup.tickets });
 						return;
 					}
 					// A bare `pi tickets` opens the picker instead of starting an empty run.
@@ -622,7 +621,7 @@ export default function ticketsCommands(pi: ExtensionAPI): void | Promise<void> 
 					if (ctx.mode !== "tui") return ctx.ui.notify("/tickets requires interactive mode.", "error");
 					try {
 						const tickets = await resolveTicketIds(ctx.cwd, args.trim().split(/\s+/));
-						void runQueue(ctx, { pending: tickets, useDefaultModel: true });
+						void runQueue(ctx, { pending: tickets });
 					} catch (error) {
 						ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
 					}
