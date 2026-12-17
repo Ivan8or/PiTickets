@@ -253,6 +253,31 @@ test("list prefixes only nonempty epic headers other than n/a", (t) => {
 	}
 });
 
+test("list parses frontmatter headers with needs and treats null epics as empty", (t) => {
+	const { cwd, run } = board(t);
+	const todo = join(cwd, ".tickets", "1-todo");
+	mkdirSync(todo, { recursive: true });
+	writeFileSync(join(todo, "aaaaaaaa-launch-epic.md"),
+		"---\r\ndescription: Run the launch\r\ntype: epic\r\nepic: Launch Ready\r\nneeds: null\r\n---\r\n# Context\r\ndescription: Body only\r\n");
+	writeFileSync(join(todo, "bbbbbbbb-build-site.md"),
+		"---\ndescription: Build the site\ntype: feature\nepic: Launch Ready\nneeds: aaaaaaaa\n---\n# Context\ndescription: Body only\n");
+	writeFileSync(join(todo, "cccccccc-handle-alerts.md"),
+		"---\ndescription: Handle alerts\ntype: chore\nepic: null\nneeds: null\n---\n");
+
+	const listed = run("list", "--all");
+	assert.equal(listed.status, 0, listed.stderr);
+	for (const row of [
+		`  aaaaaaaa | ${column("epic")} | [Launch Ready] Run the launch`,
+		`  bbbbbbbb | ${column("feature")} | [Launch Ready] Build the site`,
+		`  cccccccc | ${column("chore")} | Handle alerts`,
+	]) assert.ok(listed.stdout.split("\n").includes(row));
+	assert.doesNotMatch(listed.stdout, /Body only|\[null\]/);
+
+	const filtered = run("list", "--epic", "Launch Ready");
+	assert.equal(filtered.status, 0, filtered.stderr);
+	assert.ok(filtered.stdout.includes(`todo (1):\n  bbbbbbbb | feature  | [Launch Ready] Build the site`));
+});
+
 test("list validates filter and epic arguments", (t) => {
 	const { write, run } = board(t);
 	write("1-todo", "aaaaaaaa-launch-epic.md", "Run the launch", { type: "epic", epic: "Launch" });

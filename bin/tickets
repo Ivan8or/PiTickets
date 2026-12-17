@@ -47,15 +47,7 @@ find_board() {
 }
 
 ticket_description() {
-    awk '
-        /^---[[:space:]]*$/ { exit }
-        /^description:/ {
-            sub(/^description:[[:blank:]]*/, "")
-            sub(/\r$/, "")
-            print
-            exit
-        }
-    ' "$1"
+    ticket_header_field "$1" description
 }
 
 ticket_header_field() {
@@ -65,6 +57,10 @@ ticket_header_field() {
             sub(/^[[:blank:]]+/, "", s)
             sub(/[[:blank:]]+$/, "", s)
             return s
+        }
+        NR == 1 {
+            if (/^---[[:space:]]*$/) next
+            # Legacy files start with header fields. Remove this fallback when all boards use frontmatter.
         }
         /^---[[:space:]]*$/ { exit }
         index($0, key ":") == 1 {
@@ -82,17 +78,29 @@ ticket_epic() {
     ticket_header_field "$1" epic
 }
 
+ticket_needs() {
+    ticket_header_field "$1" needs
+}
+
+has_epic_name() {
+    case $1 in
+        ''|[nN]/[aA]|[nN][uU][lL][lL]) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
 ticket_list_description() {
     epic=$(ticket_epic "$1") || return
-    case $epic in
-        ''|[nN]/[aA]) printf '%s\n' "$2" ;;
-        *) printf '[%s] %s\n' "$epic" "$2" ;;
-    esac
+    if has_epic_name "$epic"; then
+        printf '[%s] %s\n' "$epic" "$2"
+    else
+        printf '%s\n' "$2"
+    fi
 }
 
 is_epic_member() {
     epic=$(ticket_epic "$1") || return
-    [ -n "$epic" ] || return 1
+    has_epic_name "$epic" || return 1
     awk -v value="$epic" -v wanted="$epic_name" 'BEGIN { exit(tolower(value) != tolower(wanted)) }'
 }
 
@@ -223,7 +231,7 @@ find_epic() {
         fi
         epic_ticket=$match
         epic_name=$(ticket_epic "$epic_ticket") || return 1
-        if [ -z "$epic_name" ]; then
+        if ! has_epic_name "$epic_name"; then
             printf 'fatal: epic has no title: %s\n' "$1" >&2
             return 1
         fi
@@ -238,7 +246,7 @@ find_epic() {
             ticket_id "$ticket" >/dev/null || continue
             [ "$(ticket_type "$ticket")" = epic ] || continue
             value=$(ticket_epic "$ticket") || return 1
-            [ -n "$value" ] || continue
+            has_epic_name "$value" || continue
             awk -v a="$value" -v b="$1" 'BEGIN { exit(tolower(a) != tolower(b)) }' || continue
             if [ -n "$epic_ticket" ]; then
                 printf "ambiguous epic '%s'\n" "$1" >&2
